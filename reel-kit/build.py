@@ -2,7 +2,7 @@
 """Build a reel HTML from a paper folder.
 usage: python3 build.py <paper_dir>
 paper_dir holds: reg.js paperfn.js scenes.js n.json meta.json
-Writes <paper_dir>/<name>-reel.html and <paper_dir>/chk.js (script body, for `node --check`)."""
+Writes <paper_dir>/<name>-reel.html and <paper_dir>/chk.cjs (script body, for `node --check`)."""
 import re, sys, os, json
 KIT = os.path.dirname(os.path.abspath(__file__))
 D = os.path.abspath(sys.argv[1])
@@ -20,5 +20,5 @@ out = re.sub(r'<p>Schulman[^<]*</p>', '<p>' + meta['byline'] + '</p>', out)
 out = out.replace('walkthrough of the PPO paper', 'walkthrough of the ' + meta['aria'] + ' paper')
 fn = os.path.join(D, meta['name'] + '-reel.html'); open(fn, 'w').write(out)
 m = re.search(r'<script>\n\(\(\) => \{(.*)\}\)\(\);\s*</script>', out, re.S)
-open(os.path.join(D, 'chk.js'), 'w').write(m.group(1))
+open(os.path.join(D, 'chk.cjs'), 'w').write(m.group(1))
 print('wrote', fn, len(out))

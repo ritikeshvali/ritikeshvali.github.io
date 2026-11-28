@@ -30,7 +30,7 @@ bash setup.sh        # Kokoro voice model + IBM Plex / Source Serif fonts (cache
 1. `bash setup.sh` (once per sandbox).
 2. Read the paper (alphaXiv for arXiv papers, web fetch otherwise). Verify every number you will show.
 3. `./new-reel.sh mypaper`, then rewrite `reg.js`, `paperfn.js`, `scenes.js`, `n.json`, `meta.json` for the new paper. Keep the same structure and helper calls as `examples/attention`.
-4. `python3 build.py mypaper && node --check mypaper/chk.js`
+4. `python3 build.py mypaper && node --check mypaper/chk.cjs`
 5. `python3 narrate.py mypaper/<name>-reel.html mypaper/n.json mypaper/aud` (rerun after every rebuild: rebuilding resets scene durations).
 6. Add up scene durations (printed by narrate.py). Must be **under 2:50**. If not, shorten `n.json` and rerun.
 7. `python3 check.py ... g.png 0.5,1.9,2.9,... zones`, look at the grid, fix overlaps, rebuild, narrate again.
