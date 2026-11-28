@@ -1,0 +1,1 @@
+{"name": "lora", "title": "LoRA Reel", "byline": "Hu et al., Microsoft 2021, rebuilt one part at a time. Tap the frame to play or pause.", "aria": "LoRA", "leg": [["frozen W0", "target"], ["trainable A, B", "online"], ["input and output", "offline"], ["cost", "loss"]]}

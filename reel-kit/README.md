@@ -17,7 +17,9 @@ bash setup.sh        # Kokoro voice model + IBM Plex / Source Serif fonts (cache
 | `engine.html` | Page shell, CSS palette variables, canvas helpers, caption and audio code, export hook. Do not edit per paper. |
 | `parts/` | Shared JS: `head.js` (CW, `at()` word-sync helper), `view.js` (camera `viewFor`), `helpers.js` (`bars`, `chip`, `ring`, `mini`), `shared.js` (`lbl`, `box2`) |
 | `examples/attention/` | Complete worked example: `reg.js` (zoom regions), `paperfn.js` (redrawn page), `scenes.js` (scenes), `n.json` (narration), `meta.json` |
-| `examples/induction-heads/` | Second worked example |
+| `examples/induction-heads/` | Interpretability paper, circuit diagrams |
+| `examples/lora/` | Method paper with parameter counts, forward-pass diagram, bar charts |
+| `examples/monosemanticity/` | Autoencoder diagram, feature tiles, evaluation bars |
 | `build.py` | `python3 build.py <paper_dir>` joins parts + paper files into `<name>-reel.html` |
 | `new-reel.sh` | `./new-reel.sh <name>` copies the attention example into a new folder to edit |
 | `narrate.py` | `python3 narrate.py <reel.html> <n.json> <aud_dir>`: Kokoro voice, per-word timings, embeds audio and caption cues into the HTML (~2 min) |
