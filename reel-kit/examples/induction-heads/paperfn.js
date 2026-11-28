@@ -1,0 +1,31 @@
+function paper(v, reg, ra, all) {
+  const ink = C.paper_ink;
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 88, W, 538); ctx.clip();
+  ctx.translate(v.x, v.y); ctx.scale(v.s, v.s);
+  ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fillRect(4, 5, 400, 520);
+  ctx.fillStyle = C.paper; ctx.fillRect(0, 0, 400, 520);
+  T('Transformer Circuits Thread', 24, 22, { f: F.m, s: 5.6, c: ink }); T('March 8, 2022', 376, 22, { f: F.d, s: 5.6, c: ink, a: 'right' });
+  ctx.fillStyle = ink; ctx.fillRect(24, 27, 352, .6);
+  T('In-context Learning and', 200, 52, { a: 'center', f: F.d, w: 700, s: 15, c: ink });
+  T('Induction Heads', 200, 72, { a: 'center', f: F.d, w: 700, s: 15, c: ink });
+  T('Olsson, Elhage, Nanda et al. · Anthropic', 200, 88, { a: 'center', f: F.d, s: 5.6, c: ink });
+  ctx.fillStyle = ink; ctx.fillRect(24, 100, 352, .4);
+  T('Abstract', 24, 114, { f: F.d, w: 700, s: 6.5, c: ink }); bars(24, 119, 168, 4, 1);
+  chip(REG.pattern, '[A][B] ... [A] completes with [B]'); bars(24, 164, 168, 7, 2);
+  T('Introduction', 24, 216, { f: F.d, w: 700, s: 6.2, c: ink }); bars(24, 222, 168, 2, 3);
+  chip(REG.circuit, 'two attention heads working together'); bars(24, 256, 168, 7, 4);
+  T('Proof overview', 24, 306, { f: F.d, w: 700, s: 6.2, c: ink }); bars(24, 312, 168, 30, 5);
+  ctx.strokeStyle = ink; ctx.lineWidth = .5; ctx.strokeRect(204, 120, 176, 56);
+  mini(210, 128, 70, 14, 'in-context'); mini(286, 128, 40, 14, 'learning'); mini(332, 128, 40, 14, 'score'); mini(210, 150, 162, 14, 'loss at token 500 minus loss at token 50', C.paper_2);
+  T('The phase change in training', 204, 184, { f: F.d, w: 600, s: 5.1, c: ink });
+  ctx.strokeStyle = ink; ctx.lineWidth = .5; ctx.strokeRect(204, 192, 176, 52);
+  mini(210, 200, 50, 14, 'ablate'); mini(266, 200, 50, 14, 'shift'); mini(322, 200, 50, 14, '6 args'); mini(210, 222, 78, 14, '34 models', C.paper_2); mini(294, 222, 78, 14, '50,000+ ablations', C.paper_2);
+  T('Six lines of evidence', 204, 252, { f: F.d, w: 600, s: 5.1, c: ink });
+  ctx.strokeStyle = ink; ctx.lineWidth = .5; ctx.strokeRect(204, 260, 176, 40);
+  [['Literal copy head', 'L21'], ['Translation head', 'L7'], ['Pattern head', 'L8']].forEach((r, i) => { mini(208, 262 + i * 12, 86, 11, r[0], C.paper_2); mini(298, 262 + i * 12, 78, 11, r[1], C.paper_2); });
+  T('Heads in a 40-layer model', 204, 308, { f: F.d, w: 600, s: 5.1, c: ink });
+  bars(208, 322, 168, 30, 6);
+  if (all) Object.keys(REG).forEach((k, i) => ring(REG[k], ra * seg(all, i * .6, i * .6 + .5)));
+  else if (reg) ring(reg, ra);
+  ctx.restore();
+}

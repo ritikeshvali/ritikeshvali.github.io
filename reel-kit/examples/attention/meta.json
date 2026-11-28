@@ -1,0 +1,1 @@
+{"name": "attn", "title": "Attention Reel", "byline": "Vaswani et al., 2017, rebuilt one part at a time. Tap the frame to play or pause.", "aria": "Attention Is All You Need", "leg": [["query", "online"], ["key", "offline"], ["value", "target"], ["score", "loss"]]}

@@ -1,0 +1,672 @@
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>PPO Paper Reel</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap">
+<style>
+/* layout: one 9:16 film stage, transport controls under it, script below. single dark look on purpose (it is a video frame). */
+:root{
+  --bg:#0a0e18; --stage:#101624; --stage-2:#19213a; --screen:#090d16; --line:#2e3956;
+  --ink:#e9edf5; --muted:#8f9bb5;
+  --paper:#eef0f4; --paper-2:#dde1e9; --paper-ink:#1b2130; --paper-bar:#c2c7d2; --hl:#f6c744; --mark:#e0522e;
+  --online:#f0a63a; --offline:#4cc4dc; --target:#b59af2; --loss:#f2766b;
+  --font-display:"Source Serif 4", Georgia, "Times New Roman", serif;
+  --font-body:"IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono:"IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+html,body{background:var(--bg);color:var(--ink)}
+body{font-family:var(--font-body);font-size:15px;line-height:1.5;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px));padding-block:18px 32px}
+.wrap{max-width:460px;margin:0 auto;display:flex;flex-direction:column;gap:14px;align-items:stretch}
+header h1{font-family:var(--font-display);font-weight:700;font-size:22px;margin:0;text-wrap:balance}
+header p{margin:2px 0 0;color:var(--muted);font-size:13.5px}
+.stagebox{display:flex;justify-content:center}
+canvas{display:block;width:min(100%, max(250px, calc((100dvh - 150px) * 0.5625)));aspect-ratio:9/16;max-width:100%;
+  background:var(--stage);border-radius:14px;border:1px solid var(--line);cursor:pointer}
+.transport{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.transport input[type=range]{flex:1 1 110px;min-width:0;accent-color:var(--online)}
+.time{font-family:var(--font-mono);font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+button{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+button:focus-visible,input:focus-visible,summary:focus-visible,canvas:focus-visible{outline:2px solid var(--online);outline-offset:2px}
+#play{min-width:76px;background:var(--stage-2);font-weight:600}
+.scenes{display:flex;flex-wrap:wrap;gap:6px}
+.scenes button{font-size:12.5px;padding:4px 10px;color:var(--muted)}
+.scenes button[aria-current="true"]{color:var(--ink);background:var(--stage-2);border-color:var(--online)}
+details{border-top:1px solid var(--line);padding-top:10px}
+summary{cursor:pointer;color:var(--muted);font-size:13.5px}
+ol{margin:10px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:10px}
+ol b{font-family:var(--font-display);font-weight:600}
+ol span{display:block;color:var(--muted);font-size:13.5px;max-width:65ch}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>PPO Paper Reel</h1>
+    <p>Schulman et al., OpenAI 2017, rebuilt one part at a time. Tap the frame to play or pause.</p>
+  </header>
+  <div class="stagebox"><canvas id="stage" tabindex="0" role="img" aria-label="Animated walkthrough of the PPO paper. The script is listed below."></canvas></div>
+  <div class="transport">
+    <button id="play" type="button">Play</button>
+    <input id="seek" type="range" min="0" max="100" step="0.01" value="0" aria-label="Position in the reel">
+    <span class="time" id="time">0:00</span>
+    <button id="snd" type="button" aria-pressed="false">Sound off</button>
+  </div>
+  <div class="scenes" id="scenes" aria-label="Jump to a scene"></div>
+  <details>
+    <summary>Script, scene by scene</summary>
+    <ol id="script"></ol>
+  </details>
+</div>
+
+<script>
+(() => {
+const cv = document.getElementById('stage'), ctx = cv.getContext('2d');
+const W = 540, H = 960, OP = 2.3;
+const cs = getComputedStyle(document.documentElement);
+const C = {};
+['bg','stage','stage-2','screen','line','ink','muted','paper','paper-2','paper-ink','paper-bar','hl','mark','online','offline','target','loss']
+  .forEach(k => C[k.replace('-', '_')] = cs.getPropertyValue('--' + k).trim());
+const F = { d: '"Source Serif 4", Georgia, serif', b: '"IBM Plex Sans", system-ui, sans-serif', m: '"IBM Plex Mono", ui-monospace, Menlo, monospace' };
+
+/* ---------- helpers ---------- */
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ease = x => { x = clamp(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+const seg = (u, a, b) => clamp((u - a) / (b - a));
+const rnd = i => { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+const tri = v => { v = v - Math.floor(v); return 1 - Math.abs(v * 2 - 1); };
+function ca(hex, a) { const n = parseInt(hex.slice(1), 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
+function A(a, fn) { if (a <= 0.004) return; ctx.save(); ctx.globalAlpha *= clamp(a); fn(); ctx.restore(); }
+function rr(x, y, w, h, r) { ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h); }
+function T(s, x, y, o = {}) {
+  ctx.font = (o.w || 400) + ' ' + (o.s || 14) + 'px ' + (o.f || F.b);
+  ctx.fillStyle = o.c || C.ink; ctx.textAlign = o.a || 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillText(s, x, y);
+}
+function wrap(s, x, y, maxW, lh, o) {
+  ctx.font = (o.w || 400) + ' ' + (o.s || 14) + 'px ' + (o.f || F.b);
+  const words = s.split(' '); let ln = '';
+  for (const w of words) {
+    const t = ln ? ln + ' ' + w : w;
+    if (ctx.measureText(t).width > maxW && ln) { T(ln, x, y, o); y += lh; ln = w; } else ln = t;
+  }
+  if (ln) { T(ln, x, y, o); y += lh; }
+  return y;
+}
+function pat(p, k) {
+  let L = 0; for (let i = 1; i < p.length; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
+  let d = L * clamp(k);
+  for (let i = 1; i < p.length; i++) {
+    const s = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
+    if (d <= s || i === p.length - 1) { const f = s ? clamp(d / s) : 0; return [lerp(p[i - 1][0], p[i][0], f), lerp(p[i - 1][1], p[i][1], f)]; }
+    d -= s;
+  }
+  return p[0];
+}
+function line(p, col, o = {}) {
+  ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = o.lw || 1.5; if (o.dash) ctx.setLineDash(o.dash);
+  ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.stroke();
+  ctx.setLineDash([]);
+  const [x2, y2] = p[p.length - 1], [x1, y1] = p[p.length - 2], an = Math.atan2(y2 - y1, x2 - x1);
+  ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - 9 * Math.cos(an - .42), y2 - 9 * Math.sin(an - .42)); ctx.lineTo(x2 - 9 * Math.cos(an + .42), y2 - 9 * Math.sin(an + .42));
+  ctx.closePath(); ctx.fill(); ctx.restore();
+}
+function dot(x, y, col, r = 6) {
+  ctx.fillStyle = ca(col, .25); ctx.beginPath(); ctx.arc(x, y, r + 5, 0, 7); ctx.fill();
+  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+}
+function tok(p, k, col, label, side) {
+  if (k <= 0 || k >= 1) return;
+  const [x, y] = pat(p, ease(k)); dot(x, y, col);
+  if (label) T(label, side === 'l' ? x - 14 : x + 14, y + 4, { f: F.m, s: 11.5, c: col, w: 500, a: side === 'l' ? 'right' : 'left' });
+}
+function box(b, col, label, o = {}) {
+  rr(b[0], b[1], b[2], b[3], 10); ctx.fillStyle = o.fill || C.stage_2; ctx.fill();
+  ctx.lineWidth = 1.5; ctx.strokeStyle = col; if (o.dash) ctx.setLineDash(o.dash); ctx.stroke(); ctx.setLineDash([]);
+  if (label) T(label, b[0] + 2, b[1] - 8, { f: F.m, s: 11, c: col, w: 500 });
+}
+function flash(b, col, a) { A(a, () => { rr(b[0] - 3, b[1] - 3, b[2] + 6, b[3] + 6, 12); ctx.lineWidth = 3; ctx.strokeStyle = col; ctx.stroke(); }); }
+function net(x, y, w, h, col) {
+  const L = [3, 4, 3], pts = L.map((n, i) => Array.from({ length: n }, (_, j) => [x + w * (i / 2), y + h * ((j + .5) / n)]));
+  ctx.strokeStyle = ca(col, .28); ctx.lineWidth = 1;
+  for (let i = 0; i < 2; i++) for (const a of pts[i]) for (const b of pts[i + 1]) { ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+  ctx.fillStyle = col; for (const l of pts) for (const a of l) { ctx.beginPath(); ctx.arc(a[0], a[1], 3.2, 0, 7); ctx.fill(); }
+}
+function game(x, y, w, h, u) {
+  rr(x, y, w, h, 6); ctx.fillStyle = C.screen; ctx.fill();
+  const bw = (w - 14) / 6, bh = h * .08, gone = Math.floor(u / 2.6) % 7, cols = [C.loss, C.online, C.offline];
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 6; c++) {
+    if (r === 2 && c < gone) continue;
+    ctx.fillStyle = ca(cols[r], .8); ctx.fillRect(x + 7 + c * bw + 1.5, y + 8 + r * (bh + 3), bw - 3, bh);
+  }
+  const bx = x + 12 + tri(u * .31) * (w - 24), by = y + h * .42 + tri(u * .47 + .3) * (h * .4);
+  ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(bx, by, Math.max(2.2, w * .016), 0, 7); ctx.fill();
+  ctx.fillRect(bx - w * .09, y + h - 9, w * .18, 3.5);
+}
+
+/* ---------- cue-synced timing: when a word is spoken, in scene-body time ---------- */
+const CW = {};
+Object.keys(window.REEL_CUES || {}).forEach(id => {
+  CW[id] = [];
+  window.REEL_CUES[id].forEach(c => c[2].forEach(w => CW[id].push([w[0].toLowerCase().replace(/[^a-z0-9.%+−-]/g, ''), w[1]])));
+});
+function at(id, word, def, n = 0) {
+  const L = CW[id]; if (!L) return def;
+  let k = 0;
+  for (const [w, s] of L) if (w === word) { if (k === n) return s - (REG[id] ? OP : 0); k++; }
+  return def;
+}
+
+/* ---------- the paper (redrawn page, text shown as bars except the parts we zoom into) ---------- */
+const ALGO = ['for iteration = 1, 2, …', '  for actor = 1 … N:', '    run π_old for T steps', '    compute advantages Â', '  optimize L wrt θ, K epochs,', '    minibatch size M', '  θ_old ← θ'];
+const REG = { policy: [24, 166, 168, 14], rollout: [206, 250, 172, 11], adv: [208, 146, 168, 14], ratio: [24, 232, 168, 14], clip: [24, 272, 168, 14], epochs: [206, 272, 172, 22], full: [204, 212, 176, 98] };
+function viewFor(reg, k) {
+  const s1 = reg ? Math.min(470 / reg[2], 400 / reg[3], 3.4) : 1;
+  const s = Math.exp(Math.log(s1) * k), cx = lerp(200, reg ? reg[0] + reg[2] / 2 : 200, k), cy = lerp(260, reg ? reg[1] + reg[3] / 2 : 260, k);
+  return { x: 270 - cx * s, y: 356 - cy * s, s };
+}
+function bars(x, y, w, n, seed) {
+  ctx.fillStyle = C.paper_bar;
+  for (let j = 0; j < n; j++) ctx.fillRect(x, y + j * 5, j === n - 1 ? w * (.35 + .4 * rnd(seed + j)) : w * (.9 + .1 * rnd(seed + j * 3)), 2.2);
+}
+function chip(r, s) { ctx.fillStyle = ca(C.hl, .6); ctx.fillRect(r[0], r[1], r[2], r[3]); T(s, r[0] + 3, r[1] + r[3] - 4.2, { f: F.d, s: 6.6, w: 600, c: C.paper_ink }); }
+function ring(r, a) { A(a, () => { ctx.strokeStyle = C.mark; ctx.lineWidth = 1.3; rr(r[0] - 3, r[1] - 3, r[2] + 6, r[3] + 6, 2.5); ctx.stroke(); }); }
+function paper(v, reg, ra, all) {
+  const ink = C.paper_ink;
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 88, W, 538); ctx.clip();
+  ctx.translate(v.x, v.y); ctx.scale(v.s, v.s);
+  ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fillRect(4, 5, 400, 520);
+  ctx.fillStyle = C.paper; ctx.fillRect(0, 0, 400, 520);
+  T('arXiv:1707.06347 [cs.LG]', 24, 22, { f: F.m, s: 5.6, c: ink }); T('OpenAI · 2017', 376, 22, { f: F.d, s: 5.8, c: ink, a: 'right' });
+  ctx.fillStyle = ink; ctx.fillRect(24, 27, 352, .6);
+  T('Proximal Policy Optimization', 24, 51, { f: F.d, w: 700, s: 17, c: ink });
+  T('Algorithms', 24, 71, { f: F.d, w: 700, s: 17, c: ink });
+  T('John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, Oleg Klimov', 24, 85, { f: F.d, s: 6, c: ink });
+  T('OpenAI', 24, 94, { f: F.d, s: 6, c: ink });
+  ctx.fillStyle = ink; ctx.fillRect(24, 102, 352, .4);
+  // left column
+  T('Abstract', 24, 114, { f: F.d, w: 700, s: 6.5, c: ink }); bars(24, 119, 168, 3, 1);
+  T('2  Background: Policy Optimization', 24, 142, { f: F.d, w: 700, s: 6.2, c: ink }); bars(24, 148, 168, 3, 2);
+  chip(REG.policy, 'policy gradient: ∇ log π(a|s) · Â'); bars(24, 186, 168, 6, 3);
+  T('3  Clipped Surrogate Objective', 24, 224, { f: F.d, w: 700, s: 6.2, c: ink });
+  chip(REG.ratio, 'ratio  r = π_θ(a|s) / π_old(a|s)'); bars(24, 252, 168, 3, 4);
+  chip(REG.clip, 'L = min( r·Â , clip(r, 1−ε, 1+ε)·Â )');
+  ctx.strokeStyle = ink; ctx.lineWidth = .5; ctx.strokeRect(24, 294, 168, 72);
+  [[34, 1], [112, -1]].forEach(([x0, sg]) => {
+    ctx.strokeStyle = ink; ctx.lineWidth = .5; ctx.beginPath(); ctx.moveTo(x0, 300); ctx.lineTo(x0, 352); ctx.lineTo(x0 + 70, 352); ctx.stroke();
+    ctx.lineWidth = 1.1; ctx.strokeStyle = C.mark; ctx.beginPath();
+    if (sg > 0) { ctx.moveTo(x0 + 4, 346); ctx.lineTo(x0 + 40, 318); ctx.lineTo(x0 + 66, 318); }
+    else { ctx.moveTo(x0 + 4, 318); ctx.lineTo(x0 + 26, 318); ctx.lineTo(x0 + 66, 346); }
+    ctx.stroke();
+    T(sg > 0 ? 'A > 0' : 'A < 0', x0 + 36, 309, { f: F.d, s: 5.2, c: ink });
+    T('r', x0 + 66, 360, { f: F.d, s: 5.2, c: ink });
+  });
+  T('Figure 1 | one term of L as the ratio r changes', 24, 376, { f: F.d, w: 600, s: 5.6, c: ink });
+  bars(24, 386, 168, 22, 5);
+  // right column
+  T('5  Algorithm', 208, 117, { f: F.d, w: 700, s: 6.5, c: ink }); bars(208, 124, 168, 3, 6);
+  chip(REG.adv, 'advantage Â from a learned V(s)'); bars(208, 166, 168, 7, 7);
+  ctx.fillStyle = C.paper_2; ctx.fillRect(204, 212, 176, 98); ctx.strokeStyle = ink; ctx.lineWidth = .5; ctx.strokeRect(204, 212, 176, 98);
+  T('Algorithm 1 · PPO, actor-critic style', 209, 223, { f: F.d, w: 700, s: 5.8, c: ink });
+  ALGO.forEach((l, j) => T(l, 210, 236 + j * 11, { f: F.m, s: 5.4, c: ink }));
+  ctx.strokeRect(204, 320, 176, 66);
+  T('Table 3 · hyperparameters, robot tasks', 209, 330, { f: F.d, w: 700, s: 5.6, c: ink });
+  [['Horizon (T)', '2048'], ['Num. epochs', '10'], ['Minibatch size', '64'], ['Discount (γ)', '0.99'], ['GAE (λ)', '0.95']].forEach(([a, b], j) => {
+    T(a, 210, 342 + j * 9, { f: F.m, s: 5.2, c: ink }); T(b, 372, 342 + j * 9, { f: F.m, s: 5.2, c: ink, a: 'right' });
+  });
+  bars(208, 396, 168, 21, 8);
+  if (all) Object.keys(REG).forEach((k, i) => { if (k !== 'epochs' && k !== 'rollout') ring(REG[k], ra * seg(all, i * .6, i * .6 + .5)); });
+  else if (reg) ring(reg, ra);
+  ctx.restore();
+}
+
+/* ---------- shared pieces ---------- */
+const ACT = ['left', 'right', 'stay'];
+const P_OLD = [.30, .50, .20];
+function lbl(s, x, y, c, o = {}) { T(s, x, y, Object.assign({ f: F.m, s: 14, c: c || C.muted, w: 500 }, o)); }
+function box2(b, col, label, o = {}) {
+  rr(b[0], b[1], b[2], b[3], 10); ctx.fillStyle = o.fill || C.stage_2; ctx.fill();
+  ctx.lineWidth = o.lw || 1.6; ctx.strokeStyle = col; if (o.dash) ctx.setLineDash(o.dash); ctx.stroke(); ctx.setLineDash([]);
+  if (label) T(label, b[0] + 2, b[1] - 9, { f: F.m, s: 14, c: col, w: 500 });
+}
+function pbars(x, y, w, ps, col, o = {}) {
+  const rh = o.rh || 34, fs = o.fs || 16, bh = rh - 12;
+  ps.forEach((p, i) => {
+    const yy = y + i * rh, hi = o.hi === i;
+    T(ACT[i], x + 50, yy + bh / 2 + fs * .36, { a: 'right', s: fs, w: hi ? 600 : 400, c: hi ? C.ink : C.muted });
+    rr(x + 58, yy, Math.max(2, w * p), bh, 4); ctx.fillStyle = ca(col, hi ? .95 : .42); ctx.fill();
+    T(Math.round(p * 100) + '%', x + 66 + w * p, yy + bh / 2 + fs * .36, { f: F.m, s: fs - 1, c: hi ? C.ink : C.muted, w: hi ? 500 : 400 });
+  });
+}
+function mix(a, b, k) { return a.map((v, i) => lerp(v, b[i], k)); }
+
+/* ---------- scene: the policy ---------- */
+function sPolicy(u) {
+  const id = 'policy', tB = at(id, 'probability', 1.2), tD = at(id, 'rolls', 6.6), tL = at(id, 'learning', 9.4);
+  box2([150, 108, 172, 112], C.line, null); game(158, 116, 156, 96, u);
+  lbl('state s', 340, 150, C.ink, { s: 17, f: F.b, w: 600 }); lbl('the screen', 340, 172, C.muted, { s: 15, f: F.b, w: 400 });
+  line([[236, 224], [236, 258]], C.muted);
+  box2([126, 266, 220, 84], C.ink, 'Policy network π_θ'); net(146, 278, 96, 60, C.ink);
+  lbl('π(a | s)', 270, 315, C.ink, { s: 17 });
+  line([[236, 354], [236, 380]], C.muted);
+  const g = ease(seg(u, tB, tB + 1.4)), lk = ease(seg(u, tL + .6, tL + 2.4));
+  const ps = mix(P_OLD, [.22, .64, .14], lk).map((p, i) => p * g);
+  pbars(96, 392, 300, ps, C.ink, { hi: u > tD + 1.6 ? 1 : -1 });
+  A(lk, () => {
+    lbl('↑ good actions: more likely', 96, 530, C.ink, { s: 14, f: F.b, w: 600 });
+    lbl('↓ bad actions: less likely', 96, 558, C.muted, { s: 14, f: F.b, w: 500 });
+  });
+  // the dice: a stacked bar and a marker that lands on an action
+  A(seg(u, tD - .2, tD + .3) * (1 - seg(u, tL + .2, tL + .8)), () => {
+    const x0 = 96, w = 348, y = 520; let x = x0;
+    P_OLD.forEach((p, i) => { rr(x + 1, y, w * p - 2, 26, 4); ctx.fillStyle = ca(C.ink, i === 1 ? .7 : .25); ctx.fill(); T(ACT[i], x + w * p / 2, y + 18, { a: 'center', s: 14, c: i === 1 ? C.bg : C.ink, w: 600 }); x += w * p; });
+    const k = seg(u, tD, tD + 1.5), land = .62, pos = k < 1 ? (tri(k * 2.3 + .1) * (1 - k) + land * k) : land;
+    const mx = x0 + w * pos;
+    ctx.fillStyle = C.hl; ctx.beginPath(); ctx.moveTo(mx, y - 4); ctx.lineTo(mx - 8, y - 16); ctx.lineTo(mx + 8, y - 16); ctx.closePath(); ctx.fill();
+    A(seg(u, tD + 1.5, tD + 1.9), () => lbl('rolled: right', x0, 576, C.ink, { s: 16, f: F.b, w: 600 }));
+  });
+}
+
+/* ---------- the system layout (rollout, advantage, epochs, full loop) ---------- */
+const ENV = [24, 110, 170, 112], OLD = [346, 110, 170, 112], TAPE = [24, 280, 330, 72], CRIT = [384, 280, 112, 72], NEW = [300, 420, 216, 150];
+const PP = { s: [[194, 142], [346, 142]], a: [[346, 192], [194, 192]], st: [[109, 222], [109, 280]], tc: [[354, 316], [384, 316]], tn: [[330, 352], [330, 420]], cp: [[508, 420], [508, 222]] };
+const cell = i => [31 + (i % 11) * 29, 287 + Math.floor(i / 11) * 30, 24, 24];
+const ADVS = Array.from({ length: 22 }, (_, i) => i === 6 ? .48 : (rnd(i * 5 + 1) - .42) * 1.1);
+function tape(filled, advA, hiCell, mb) {
+  for (let i = 0; i < 22; i++) {
+    const [x, y, w, h] = cell(i); rr(x, y, w, h, 4);
+    if (i < filled) { ctx.fillStyle = ca(C.online, .5); ctx.fill(); } else { ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.stroke(); }
+    if (advA > 0 && i < filled) A(advA, () => {
+      const a = ADVS[i]; rr(x + 3, y + 3, w - 6, h - 6, 3); ctx.fillStyle = a > 0 ? ca(C.offline, .35 + .6 * Math.min(1, a)) : ca(C.bg, .55); ctx.fill();
+      T(a > 0 ? '+' : '−', x + w / 2, y + 17, { a: 'center', f: F.m, s: 14, w: 500, c: a > 0 ? C.bg : C.muted });
+    });
+  }
+  if (hiCell >= 0) { const [x, y, w, h] = cell(hiCell); rr(x - 3, y - 3, w + 6, h + 6, 6); ctx.strokeStyle = C.ink; ctx.lineWidth = 2.2; ctx.stroke(); }
+  if (mb) mb.forEach(i => { const [x, y, w, h] = cell(i); rr(x - 2, y - 2, w + 4, h + 4, 5); ctx.strokeStyle = C.offline; ctx.lineWidth = 2.2; ctx.stroke(); });
+}
+function band(x0, x1, y, r, o = {}) {
+  const X = v => x0 + (v - .6) / .8 * (x1 - x0);
+  ctx.fillStyle = ca(C.loss, .16); ctx.fillRect(X(.8), y - 12, X(1.2) - X(.8), 24);
+  ctx.strokeStyle = C.muted; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+  ctx.strokeStyle = C.loss; ctx.lineWidth = 2; [.8, 1.2].forEach(v => { ctx.beginPath(); ctx.moveTo(X(v), y - 14); ctx.lineTo(X(v), y + 14); ctx.stroke(); });
+  if (o.ticks) [.8, 1, 1.2].forEach(v => T(v.toFixed(1), X(v), y + 30, { a: 'center', f: F.m, s: 14, c: C.muted }));
+  dot(X(r), y, C.ink, 6);
+}
+function sys(u, m) {
+  const full = m === 'full', id = m;
+  const dimE = m === 'rollout' || full ? 1 : .35;
+  // environment + old policy acting loop
+  const step = m === 'rollout' ? .55 : 1.2, kk = (u % step) / step;
+  A(dimE, () => {
+    box2(ENV, C.ink, 'Environment'); game(32, 118, 154, 96, u);
+    line(PP.s, C.online); line(PP.a, C.online);
+    lbl('state s', 270, 132, C.online, { a: 'center' }); lbl('action a', 270, 214, C.online, { a: 'center' });
+    if (m === 'rollout' || full) { tok(PP.s, seg(kk, 0, .45), C.online); tok(PP.a, seg(kk, .5, .95), C.online); }
+  });
+  const tF = m === 'rollout' ? at('rollout', 'frozen', 1.6) : -1;
+  A(dimE, () => {
+    box2(OLD, C.target, 'Old policy π_old'); net(360, 132, 70, 60, C.target);
+    lbl('π_old', 448, 160, C.target, { s: 18 }); lbl('frozen', 448, 184, C.muted, { s: 14 });
+  });
+  if (m === 'rollout') flash(OLD, C.target, seg(u, tF, tF + .2) * (1 - seg(u, tF + .2, tF + 1.4)));
+  // the batch tape
+  let filled = 22;
+  if (m === 'rollout') filled = Math.min(22, Math.floor(u / .55));
+  const advA = m === 'adv' ? seg(u, at('adv', 'positive', 9.5) - .2, at('adv', 'positive', 9.5) + 1) : (m === 'rollout' ? 0 : 1);
+  box2(TAPE, C.online, null, { fill: C.stage }); lbl('rollout batch', 24, 374, C.online);
+  line(PP.st, C.online); lbl('(s, a, r, p_old)', 118, 250, C.online);
+  if (m === 'rollout') tok(PP.st, seg(kk, .5, 1), C.online);
+  let mb = null;
+  const tE = at('epochs', '10', 1.4), nE = 10, eDur = .62;
+  if (m === 'epochs' && u > tE) { const e = Math.floor((u - tE) / eDur); if (e < nE) { const q = ((u - tE) % eDur) / eDur, s0 = Math.floor(q * 4) * 5; mb = [0, 1, 2, 3, 4].map(j => (s0 + j + e * 3) % 22); } }
+  tape(filled, advA, m === 'adv' ? 6 : -1, mb);
+  if (m === 'rollout') A(seg(u, at('rollout', '2048', 5) - .2, at('rollout', '2048', 5) + .4), () => lbl('T = 2048 steps', 354, 374, C.ink, { a: 'right', s: 15 }));
+  if (m === 'rollout') return;
+  // critic
+  const dimC = m === 'adv' || full ? 1 : .4;
+  A(dimC, () => {
+    box2(CRIT, C.offline, 'Critic V(s)'); net(394, 292, 44, 46, C.offline);
+    lbl('V(s)', 452, 322, C.offline, { s: 16 });
+    line(PP.tc, C.offline);
+  });
+  if (m === 'adv') {
+    const tC = at('adv', 'critic', 2.2), tA = at('adv', 'advantage', 5.2), tR = at('adv', 'reward', 8.3, 1), tG = at('adv', '+0.48', 12), tP = at('adv', 'positive', 13.5);
+    flash(CRIT, C.offline, seg(u, tC, tC + .2) * (1 - seg(u, tC + .2, tC + 1.4)));
+    tok(PP.tc, seg((u - tC) % 1.4, 0, .8) * (u > tC && u < tG ? 1 : 0), C.offline);
+    A(seg(u, tA, tA + .4), () => lbl('A = r + γ·V(s′) − V(s)', 24, 432, C.ink, { s: 18 }));
+    A(seg(u, tR, tR + .4), () => lbl('  = 1 + 0.99 × 2.00 − 2.50', 24, 464, C.ink, { s: 18 }));
+    A(seg(u, tG - .3, tG + .2), () => lbl('  = +0.48', 24, 502, C.offline, { s: 26 }));
+    A(seg(u, tP, tP + .5), () => lbl('better than expected', 220, 500, C.offline, { s: 15, f: F.b, w: 600 }));
+    A(seg(u, tR, tR + .4), () => { lbl('r = reward, γ = 0.99 discount', 24, 548, C.muted, { s: 14, f: F.b, w: 400 }); lbl('the paper sums these over later steps (GAE, λ = 0.95)', 24, 572, C.muted, { s: 14, f: F.b, w: 400 }); });
+    return;
+  }
+  // new policy and the copy back
+  box2(NEW, C.ink, null); lbl('New policy π_θ', 314, 446, C.ink, { s: 15 });
+  line(PP.tn, C.offline); lbl('batches', 340, 398, C.offline, { s: 14 });
+  line(PP.cp, C.target, { dash: [5, 5] }); lbl('copy', 498, 398, C.target, { a: 'right', s: 14 });
+  if (m === 'epochs') {
+    const tT = at('epochs', 'then', 11);
+    const e = u < tE ? 0 : Math.min(nE, Math.floor((u - tE) / eDur) + 1), q = ((u - tE) % eDur) / eDur;
+    if (u > tE && e <= nE && u < tE + nE * eDur) tok(PP.tn, q, C.offline);
+    const r = u < tE ? 1 : (e >= nE || u > tE + nE * eDur ? 1.18 : 1 + .18 * (e - 1 + q) / nE + .03 * Math.sin(q * 6.28));
+    band(318, 498, 486, r);
+    lbl('epoch ' + Math.max(1, Math.min(nE, e)) + ' / 10', 318, 530, C.ink, { s: 17 });
+    lbl('ratio stays 0.8 to 1.2', 318, 557, C.muted, { s: 14, f: F.b, w: 400 });
+    tok(PP.cp, seg(u, tT, tT + 1), C.target);
+    flash(OLD, C.target, seg(u, tT + .9, tT + 1) * (1 - seg(u, tT + 1, tT + 2)));
+    A(seg(u, tE - .2, tE + .3), () => { lbl('10 epochs', 24, 440, C.ink, { s: 22, f: F.b, w: 600 }); lbl('same batch, reused', 24, 466, C.muted, { s: 15, f: F.b, w: 400 }); });
+    const t64 = at('epochs', '64', 3.4), tO = at('epochs', 'once', 6.5);
+    A(seg(u, t64 - .2, t64 + .3), () => lbl('minibatches of 64', 24, 498, C.offline, { s: 16 }));
+    A(seg(u, tO - .4, tO + .2), () => lbl('plain policy gradient: 1 pass', 24, 540, C.muted, { s: 14 }));
+    return;
+  }
+  // full loop: phases of one iteration
+  const PER = 6, it = Math.floor(u / PER), p = (u % PER) / PER;
+  const ph = p < .3 ? 0 : p < .45 ? 1 : p < .85 ? 2 : 3;
+  const e = ph === 2 ? Math.min(10, Math.floor((p - .45) / .4 * 10) + 1) : (ph === 3 ? 10 : 0);
+  if (ph === 0) { tok(PP.st, seg((p / .3 * 5) % 1, .5, 1), C.online); }
+  if (ph === 1) tok(PP.tc, seg(p, .3, .45), C.offline);
+  if (ph === 2) tok(PP.tn, ((p - .45) / .4 * 10) % 1, C.offline);
+  if (ph === 3) { tok(PP.cp, seg(p, .85, .98), C.target); flash(OLD, C.target, seg(p, .96, .98) * (1 - seg(p, .98, 1))); }
+  const r = ph === 2 ? 1 + .18 * (e / 10) + .02 * Math.sin(p * 60) : (ph === 3 ? 1.18 : 1);
+  band(318, 498, 486, Math.min(1.2, r));
+  lbl(ph === 2 || ph === 3 ? 'epoch ' + e + ' / 10' : 'waiting for data', 318, 530, ph >= 2 ? C.ink : C.muted, { s: 16 });
+  lbl('clip keeps r in 0.8 to 1.2', 318, 557, C.muted, { s: 14, f: F.b, w: 400 });
+  const lines = [[0, null], [2, C.online], [3, C.offline], [4, C.loss], [6, C.target]];
+  lbl('iteration ' + (it + 1), 24, 418, C.muted, { s: 14 });
+  const hiL = [2, 3, 4, 6][ph];
+  ALGO.forEach((s, j) => {
+    const on = j === hiL || (ph === 2 && j === 5), col = j === 2 ? C.online : j === 3 ? C.offline : (j === 4 || j === 5) ? C.loss : j === 6 ? C.target : C.ink;
+    if (on) { ctx.fillStyle = col; ctx.fillRect(24, 436 + j * 21, 4, 15); }
+    T(s, 34, 449 + j * 21, { f: F.m, s: 14, c: on ? col : ca(C.muted, .8), w: on ? 500 : 400 });
+  });
+}
+
+/* ---------- scene: the ratio ---------- */
+function sRatio(u) {
+  const id = 'ratio', t50 = at(id, '50%', 4.4), t60 = at(id, '60%', 6.8), tR = at(id, 'ratio', 8.6), t12 = at(id, '1.2', 11), tN = at(id, 'nothing', 13);
+  const k = ease(seg(u, t60, t60 + 1.2)), pn = mix(P_OLD, [.25, .60, .15], k);
+  box2([24, 110, 236, 160], C.target, 'Old policy π_old');
+  pbars(28, 134, 210, P_OLD, C.target, { hi: u > t50 ? 1 : -1, fs: 15 });
+  box2([280, 110, 236, 160], C.ink, 'New policy π_θ');
+  pbars(284, 134, 210, pn, C.ink, { hi: u > t50 ? 1 : -1, fs: 15 });
+  A(seg(u, tR - .2, tR + .4), () => {
+    T('r =', 60, 344, { f: F.m, s: 26, c: C.ink });
+    T('0.60', 160, 326, { f: F.m, s: 24, c: C.ink, a: 'center', w: 500 });
+    ctx.fillStyle = C.ink; ctx.fillRect(122, 336, 76, 2);
+    T('0.50', 160, 366, { f: F.m, s: 24, c: C.target, a: 'center', w: 500 });
+    A(seg(u, t12 - .3, t12 + .2), () => T('= 1.2', 214, 344, { f: F.m, s: 30, c: C.ink, w: 600 }));
+    lbl('new p(right) / old p(right)', 60, 404, C.muted, { s: 14, f: F.b, w: 400 });
+  });
+  // number line of the ratio
+  const X = v => 60 + (v - .6) / .8 * 420, y = 500;
+  ctx.strokeStyle = C.muted; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(X(.6), y); ctx.lineTo(X(1.4), y); ctx.stroke();
+  [.6, .8, 1, 1.2, 1.4].forEach(v => { ctx.fillStyle = C.muted; ctx.fillRect(X(v) - .6, y - 6, 1.2, 12); T(v.toFixed(1), X(v), y + 30, { a: 'center', f: F.m, s: 14, c: C.muted }); });
+  lbl('ratio r', X(.6), y - 20, C.muted, { s: 14 });
+  const r = 1 + .2 * ease(seg(u, t12 - .3, t12 + .9));
+  dot(X(r), y, C.ink, 7);
+  A(seg(u, tN - .3, tN + .3), () => { lbl('r = 1: no change', X(1), y + 62, C.ink, { a: 'center', s: 15 }); });
+}
+
+/* ---------- scene: the clip ---------- */
+function sClip(u) {
+  const id = 'clip', tC = at(id, 'clip', .6), tB = at(id, '0.8', 6.4), t70 = at(id, '70%', 9.3), t14 = at(id, '1.4', 10.6), tK = at(id, 'counts', 12), tX = at(id, 'credit', 14.4);
+  const fence = seg(u, tC, tC + .6), bandA = seg(u, tB - .2, tB + .4);
+  // p(right) bar with fences at 0.40 and 0.60
+  const px = v => 120 + v * 360, by = 140;
+  lbl('p(right)', 24, by + 18, C.ink, { s: 15 });
+  rr(px(0), by, 360, 26, 5); ctx.fillStyle = ca(C.line, .6); ctx.fill();
+  const pr = .5 + .1 * ease(seg(u, tB + .4, tB + 1.4)) + .1 * ease(seg(u, t70 - .2, t70 + .8));
+  const over = pr > .6 + 1e-3;
+  rr(px(0), by, px(Math.min(pr, .6)) - px(0), 26, 5); ctx.fillStyle = C.ink; ctx.fill();
+  if (over) { ctx.fillStyle = ca(C.loss, .8); ctx.fillRect(px(.6), by, px(pr) - px(.6), 26); }
+  T(Math.round(pr * 100) + '%', px(pr) + 8, by + 19, { f: F.m, s: 15, c: over ? C.loss : C.ink, w: 500 });
+  ctx.fillStyle = C.target; ctx.fillRect(px(.5) - 1.5, by - 8, 3, 42); lbl('old 50%', px(.5), by + 56, C.target, { a: 'center', s: 14 });
+  A(fence, () => { ctx.strokeStyle = C.loss; ctx.lineWidth = 2.5; [.4, .6].forEach(v => { ctx.beginPath(); ctx.moveTo(px(v), by - 12); ctx.lineTo(px(v), by + 38); ctx.stroke(); }); lbl('40%', px(.4), by - 18, C.loss, { a: 'center', s: 14 }); lbl('60%', px(.6), by - 18, C.loss, { a: 'center', s: 14 }); });
+  // the objective vs ratio (Figure 1, positive advantage)
+  const X = v => 80 + (v - .6) / 1 * 400, Y = o => 500 - (o - .24) / .5 * 220, Aadv = .48;
+  A(bandA, () => {
+    ctx.fillStyle = ca(C.loss, .14); ctx.fillRect(X(.8), 270, X(1.2) - X(.8), 232);
+    ctx.strokeStyle = C.loss; ctx.lineWidth = 2; [.8, 1.2].forEach(v => { ctx.beginPath(); ctx.moveTo(X(v), 266); ctx.lineTo(X(v), 502); ctx.stroke(); });
+    lbl('1 − ε', X(.8), 258, C.loss, { a: 'center', s: 14 }); lbl('1 + ε', X(1.2), 258, C.loss, { a: 'center', s: 14 }); lbl('ε = 0.2', X(1.4), 258, C.loss, { a: 'center', s: 14 });
+  });
+  ctx.strokeStyle = C.muted; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(X(.6), 268); ctx.lineTo(X(.6), 502); ctx.lineTo(X(1.6), 502); ctx.stroke();
+  [.6, .8, 1, 1.2, 1.4, 1.6].forEach(v => T(v.toFixed(1), X(v), 524, { a: 'center', f: F.m, s: 14, c: C.muted }));
+  lbl('ratio r', X(1.6), 546, C.muted, { a: 'right', s: 14 });
+  lbl('objective, A = +0.48', X(.6) + 8, 290, C.muted, { s: 14 });
+  // unclipped (dashed) and the clipped min (solid)
+  ctx.setLineDash([5, 5]); ctx.strokeStyle = ca(C.muted, .8); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(.6), Y(.6 * Aadv)); ctx.lineTo(X(1.6), Y(1.6 * Aadv)); ctx.stroke(); ctx.setLineDash([]);
+  A(bandA, () => { ctx.strokeStyle = C.ink; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(X(.6), Y(.6 * Aadv)); ctx.lineTo(X(1.2), Y(1.2 * Aadv)); ctx.lineTo(X(1.6), Y(1.2 * Aadv)); ctx.stroke(); });
+  const r = pr / .5, rc = Math.min(r, 1.2);
+  if (over) { dot(X(r), Y(r * Aadv), C.loss, 5); ctx.setLineDash([3, 4]); ctx.strokeStyle = C.loss; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(r), Y(r * Aadv)); ctx.lineTo(X(r), Y(rc * Aadv)); ctx.stroke(); ctx.setLineDash([]); }
+  dot(X(r), Y(rc * Aadv), C.ink, 7);
+  A(seg(u, t14 - .2, t14 + .3), () => lbl('r = 1.4 → r·A = 0.67', 24, 590, C.muted, { s: 15 }));
+  A(seg(u, tK - .2, tK + .3), () => lbl('clipped: 1.2 × 0.48 = 0.58', 24, 616, C.ink, { s: 15 }));
+  A(seg(u, tX - .3, tX + .3), () => lbl('flat: no push', X(1.4), Y(1.2 * Aadv) - 34, C.ink, { a: 'center', s: 15, f: F.b, w: 600 }));
+}
+
+/* ---------- scenes ---------- */
+const SC = [
+  { id: 'paper', name: 'Paper', dur: 14.4, src: 'Front page', h: 'One paper, built piece by piece', b: 'Schulman et al., OpenAI 2017. We zoom into the paper and rebuild PPO one part at a time.' },
+  { id: 'policy', name: 'Policy', dur: 16.4, src: 'Section 2 · policy gradient', h: 'The policy outputs probabilities', b: 'It looks at the screen and gives each action a probability. The agent rolls the dice. Learning makes good actions more likely and bad ones less likely.' },
+  { id: 'rollout', name: 'Rollout', dur: 15.7, src: 'Algorithm 1 · run π_old', h: 'Collect experience with a frozen copy', b: 'The old policy plays for T steps (2048 in the paper’s robot tasks). Each step saves state, action, reward and how likely that action was.' },
+  { id: 'adv', name: 'Advantage', dur: 22.1, src: 'Section 5 · advantage', h: 'Advantage: better or worse than expected?', b: 'A critic predicts the reward to expect. A = 1 + 0.99 × 2.00 − 2.50 = +0.48, so this action should become more likely.' },
+  { id: 'ratio', name: 'Ratio', dur: 19.5, src: 'Section 3 · ratio', h: 'The ratio: how much did the policy change?', b: 'Old p(right) = 0.50, new = 0.60, so r = 1.2. A ratio of 1 means nothing changed.' },
+  { id: 'clip', name: 'Clip', dur: 23.1, src: 'Section 3 · clipped objective', h: 'The clip: no credit past the fence', b: 'PPO keeps r between 0.8 and 1.2 (ε = 0.2). Push to 70% and r = 1.4, but the objective only counts 1.2, so the push stops.' },
+  { id: 'epochs', name: 'Epochs', dur: 17.9, src: 'Algorithm 1 · K epochs', h: 'Reuse the batch, then copy', b: 'Small steps make it safe to train on the same batch 10 times, in minibatches of 64. Then the new policy becomes the old one.' },
+  { id: 'full', name: 'Full loop', dur: 19, src: 'Algorithm 1', legend: true, h: 'The full PPO loop', b: 'Play, score, update with the clip, copy, repeat.' },
+  { id: 'recap', name: 'Recap', dur: 17.4, src: 'Front page', legend: true, h: 'PPO = policy gradient + ratio + clip', b: 'The ratio lets one batch be reused. The clip stops any update from going too far.' }
+];
+let TOTAL = 0; SC.forEach(s => { s.t0 = TOTAL; TOTAL += s.dur; });
+function body(i, u) {
+  const id = SC[i].id;
+  if (id === 'paper') { const k = ease(seg(u, 0, 1.6)), s = lerp(.93, 1, k); paper({ x: 270 - 200 * s, y: 356 - 260 * s, s }, null, .9, Math.max(.001, u - 1.6)); }
+  else if (id === 'policy') sPolicy(u);
+  else if (id === 'ratio') sRatio(u);
+  else if (id === 'clip') sClip(u);
+  else if (id === 'recap') { const d = SC[i].dur, k = seg(u, d - 3.4, d - 2.4); A(1 - k, () => sys(12 + u, 'full')); A(k, () => paper(viewFor(null, 0), null, .9, 9)); }
+  else sys(u, id);
+}
+function header(i) {
+  const s = SC[i];
+  T('PPO', 24, 50, { f: F.d, w: 700, s: 30 }); T('Schulman et al. · OpenAI 2017', 24, 72, { f: F.m, s: 13, c: C.muted });
+  T('in the paper', 474, 42, { a: 'right', f: F.m, s: 13, c: C.muted }); T(s.src, 474, 62, { a: 'right', s: 15, w: 500 });
+  rr(484, 22, 36, 47, 2); ctx.fillStyle = ca(C.paper, .92); ctx.fill();
+  ctx.fillStyle = ca(C.paper_ink, .7); ctx.fillRect(487, 26, 22, 3);
+  ctx.fillStyle = C.paper_bar; for (let y = 34; y < 64; y += 4) { ctx.fillRect(487, y, 14, 1.6); ctx.fillRect(504, y, 13, 1.6); }
+  const r = REG[s.id]; if (r) { ctx.fillStyle = C.mark; ctx.fillRect(484 + r[0] * .09, 22 + r[1] * .09, r[2] * .09, Math.max(2.5, r[3] * .09)); }
+}
+const LEG = [['rollout data', C.online], ['advantage', C.offline], ['old policy', C.target], ['clip', C.loss]];
+const REEL = !!window.REEL_CUES;
+function caption(i, a) {
+  const s = SC[i];
+  A(a, () => {
+    let y = wrap(s.h, 28, 672, 484, 30, { f: F.d, w: 600, s: 24 });
+    y = wrap(s.b, 28, y + 4, 484, 24.5, { s: 16.5, c: ca(C.ink, .86) });
+    if (s.legend) {
+      let x = 28; y += 8;
+      LEG.forEach(([l, c]) => {
+        ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x + 5, y - 4, 5, 0, 7); ctx.fill();
+        T(l, x + 15, y, { s: 12.5, c: C.muted }); x += 15 + ctx.measureText(l).width + 16;
+      });
+    }
+  });
+}
+/* captions: short chunks that follow the narration, current word highlighted */
+const CUES = window.REEL_CUES || {};
+let narT = null;
+function legend(y) {
+  let x = REEL ? 24 : 28;
+  LEG.forEach(([l, c]) => {
+    ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x + 5, y - 4, 5, 0, 7); ctx.fill();
+    T(l, x + 15, y, { s: REEL ? 15 : 12.5, c: C.muted }); x += 15 + ctx.measureText(l).width + (REEL ? 22 : 16);
+  });
+}
+function subs(i, ct) {
+  const cs = CUES[SC[i].id]; if (!cs) return false;
+  let c = null; for (const x of cs) { if (ct >= x[0] - .06) c = x; else break; }
+  if (!c || ct > c[1] + .9) return true;
+  ctx.font = '600 34px ' + F.b;
+  const gap = ctx.measureText(' ').width, lines = [[]]; let lw = 0, act = c[2][0];
+  for (const w of c[2]) {
+    const m = ctx.measureText(w[0]).width;
+    if (lw + m > (REEL ? 380 : 464) && lines[lines.length - 1].length) { lines.push([]); lw = 0; }
+    lines[lines.length - 1].push([w, m]); lw += m + gap; if (w[1] <= ct + .03) act = w;
+  }
+  const pop = ease(seg(ct, c[0] - .06, c[0] + .09)); let y = (REEL ? 712 : 762) - (lines.length - 1) * 24 + (1 - pop) * 8;
+  A(.2 + .8 * pop, () => {
+    for (const ln of lines) {
+      let x = (REEL ? 245 : 270) - (ln.reduce((a, b) => a + b[1], 0) + gap * (ln.length - 1)) / 2;
+      for (const [w, m] of ln) {
+        if (w === act) { rr(x - 8, y - 35, m + 16, 47, 10); ctx.fillStyle = C.hl; ctx.fill(); }
+        T(w[0], x, y, { w: 600, s: 34, c: w === act ? C.paper_ink : C.ink }); x += m + gap;
+      }
+      y += 50;
+    }
+  });
+  return true;
+}
+function locate(t) { let i = SC.length - 1; while (i > 0 && t < SC[i].t0) i--; return [i, t - SC[i].t0]; }
+let K = 1;
+function render(t) {
+  ctx.setTransform(K, 0, 0, K, 0, 0); ctx.globalAlpha = 1;
+  ctx.fillStyle = C.stage; ctx.fillRect(0, 0, W, H);
+  const [i, v] = locate(clamp(t, 0, TOTAL - .001)), s = SC[i], reg = REG[s.id];
+  if (REEL) { ctx.save(); ctx.translate(40, 112); ctx.scale(.76, .76); }
+  if (reg) {
+    if (i > 1 && v < .4) { const pv = SC[i - 1]; A(1 - seg(v, 0, .4), () => body(i - 1, pv.dur - (REG[pv.id] ? OP : 0))); }
+    A((i === 1 ? 1 : seg(v, 0, .4)) * (1 - seg(v, 1.7, OP)), () => paper(viewFor(reg, ease(seg(v, .35, 1.7))), reg, seg(v, .2, .9)));
+    A(seg(v, 1.7, OP), () => body(i, Math.max(0, v - OP)));
+  } else body(i, v);
+  header(i);
+  if (REEL) { if (s.legend) legend(632); ctx.restore(); }
+  if (subs(i, narT != null ? narT : v)) { if (!REEL && s.legend) legend(654); } else caption(i, i === 0 ? 1 : seg(v, 0, .5));
+}
+
+/* ---------- transport ---------- */
+const playB = document.getElementById('play'), seek = document.getElementById('seek'), timeEl = document.getElementById('time'), scenesEl = document.getElementById('scenes'), scriptEl = document.getElementById('script');
+seek.max = TOTAL.toFixed(2);
+let t = 0, playing = false, last = 0, curScene = -1;
+const fmt = x => Math.floor(x / 60) + ':' + String(Math.floor(x % 60)).padStart(2, '0');
+SC.forEach((s, i) => {
+  if (scenesEl) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = s.name; b.id = 'scene-' + s.id;
+    b.addEventListener('click', () => { t = s.t0 + .01; if (curScene === i) curScene = -1; if (!playing) hush(); sync(); }); scenesEl.appendChild(b);
+  }
+  if (scriptEl) {
+    const li = document.createElement('li'), h = document.createElement('b'), sp = document.createElement('span');
+    h.textContent = s.h; sp.textContent = s.b; li.append(h, sp); scriptEl.appendChild(li);
+  }
+});
+function sync() {
+  const ci = locate(Math.min(t, TOTAL - .001))[0];
+  narT = (sound && sp && sp.i === ci && sp.started && !sp.done) ? nar.currentTime : null;
+  render(t); seek.value = t; timeEl.textContent = fmt(t) + ' / ' + fmt(TOTAL);
+  playB.textContent = playing ? 'Pause' : (t >= TOTAL - .05 ? 'Replay' : 'Play');
+  const i = locate(Math.min(t, TOTAL - .001))[0];
+  if (!started) overlay();
+  if (i !== curScene) { if (sound && playing && !noHook) speak(i, t - SC[i].t0); curScene = i; if (scenesEl) [...scenesEl.children].forEach((b, j) => b.setAttribute('aria-current', j === i ? 'true' : 'false')); }
+}
+/* sound: recorded narration per scene (embedded audio) plus soft ticks when data moves. A scene waits on its last frame until its narration ends. */
+const sndB = document.getElementById('snd'), AUD = window.REEL_AUDIO || {}, nar = new Audio();
+nar.preload = 'auto';
+const HAS_AUDIO = Object.keys(AUD).length > 0; if (!HAS_AUDIO) sndB.hidden = true;
+let sound = false, started = false, noHook = false, ac = null, sp = null, tickK = -1;
+nar.addEventListener('playing', () => { if (sp) sp.started = true; });
+nar.addEventListener('ended', () => { if (sp) sp.done = true; });
+nar.addEventListener('error', () => { if (sp) sp.done = true; });
+function speak(i, off) {
+  const id = SC[i].id, src = AUD[id];
+  if (!src) { sp = null; return; }
+  const me = sp = { i, done: false, started: false, at: performance.now() };
+  off = off > .3 ? off : 0;
+  try {
+    if (nar.dataset.k !== id) { nar.src = src; nar.dataset.k = id; }
+    const seekTo = () => { if (sp !== me) return; if (isFinite(nar.duration) && off >= nar.duration - .2) { nar.pause(); me.done = true; } else nar.currentTime = off; };
+    if (nar.readyState >= 1) seekTo(); else nar.addEventListener('loadedmetadata', seekTo, { once: true });
+    const p = nar.play(); if (p && p.catch) p.catch(() => { me.done = true; });
+  } catch (e) { me.done = true; }
+}
+function hush() { sp = null; try { nar.pause(); } catch (e) {} }
+function holding(i) { if (!sound || !sp || sp.i !== i || sp.done) return false; const el = performance.now() - sp.at; return el < 40000 && (sp.started || el < 1500); }
+function tick(k) {
+  if (!ac) return;
+  try {
+    const o = ac.createOscillator(), g = ac.createGain(), n = ac.currentTime;
+    o.type = 'sine'; o.frequency.value = [523, 659, 784][k % 3];
+    g.gain.setValueAtTime(.0001, n); g.gain.exponentialRampToValueAtTime(.025, n + .012); g.gain.exponentialRampToValueAtTime(.0001, n + .13);
+    o.connect(g); g.connect(ac.destination); o.start(n); o.stop(n + .15);
+  } catch (e) {}
+}
+function tickKey(i, v) {
+  const id = SC[i].id, u = v - (REG[id] ? OP : 0);
+  if (u < 0) return -1;
+  if (id === 'rollout') return Math.floor(u / .55);
+  if (id === 'full') return Math.floor(u / 1.5);
+  return -1;
+}
+function setSound(on) {
+  sound = on;
+  if (on) { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch (e) {} }
+  else hush();
+  sndB.textContent = on ? 'Sound on' : 'Sound off'; sndB.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+sndB.addEventListener('click', () => {
+  setSound(!sound);
+  if (sound && playing) { const [i, v] = locate(Math.min(t, TOTAL - .001)); speak(i, v); }
+});
+function toggle() {
+  if (!started) { started = true; if (HAS_AUDIO) setSound(true); }
+  if (!playing && t >= TOTAL - .05) { t = 0; curScene = -1; }
+  playing = !playing; last = 0;
+  if (!playing) { try { nar.pause(); } catch (e) {} }
+  sync();
+  if (playing && sound) {
+    const [i, v] = locate(Math.min(t, TOTAL - .001));
+    if (sp && sp.i === i && !sp.done) { if (nar.paused) { const p = nar.play(); if (p && p.catch) p.catch(() => {}); } }
+    else if (!sp || sp.i !== i) speak(i, v);
+  }
+}
+function overlay() {
+  ctx.setTransform(K, 0, 0, K, 0, 0); ctx.globalAlpha = 1;
+  ctx.fillStyle = ca(C.bg, .62); ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(270, 400, 46, 0, 7); ctx.fill();
+  ctx.fillStyle = C.bg; ctx.beginPath(); ctx.moveTo(256, 378); ctx.lineTo(256, 422); ctx.lineTo(292, 400); ctx.closePath(); ctx.fill();
+  T(HAS_AUDIO ? 'Tap to play with sound' : 'Tap to play', 270, 486, { a: 'center', w: 600, s: 21 });
+  T(HAS_AUDIO ? 'about 2 minutes, narrated' : 'about 2 minutes', 270, 512, { a: 'center', s: 14, c: C.muted });
+}
+function frame(ts) {
+  if (playing) {
+    if (last) {
+      let nt = t + Math.min(.1, (ts - last) / 1000);
+      const i = locate(Math.min(t, TOTAL - .001))[0], end = SC[i].t0 + SC[i].dur - .03;
+      if (nt >= end && holding(i)) nt = Math.max(t, Math.min(nt, end));
+      t = nt;
+    }
+    last = ts; if (t >= TOTAL) { t = TOTAL; playing = false; }
+    sync();
+    if (sound) { const [j, v] = locate(Math.min(t, TOTAL - .001)), k = tickKey(j, v); if (k !== tickK && k >= 0) tick(k); tickK = k; }
+  }
+  requestAnimationFrame(frame);
+}
+playB.addEventListener('click', toggle); cv.addEventListener('click', toggle);
+cv.addEventListener('keydown', e => {
+  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(); }
+  else if (e.key === 'ArrowRight') { t = Math.min(TOTAL, t + 2); sync(); }
+  else if (e.key === 'ArrowLeft') { t = Math.max(0, t - 2); sync(); }
+});
+seek.addEventListener('input', () => { t = +seek.value; last = 0; noHook = true; sync(); noHook = false; if (sound && playing) { const [i, v] = locate(Math.min(t, TOTAL - .001)); speak(i, v); } else hush(); });
+function fit() {
+  const w = cv.clientWidth || 360, d = Math.min(3, window.devicePixelRatio || 1);
+  cv.width = Math.round(w * d); cv.height = Math.round(w * d * 16 / 9); K = cv.width / W; sync();
+}
+new ResizeObserver(fit).observe(cv); fit();
+if (document.fonts && document.fonts.load) {
+  Promise.all([document.fonts.load('700 28px "Source Serif 4"', 'DQN'), document.fonts.load('600 24px "Source Serif 4"', 'DQN'), document.fonts.load('400 16px "IBM Plex Sans"', 'aε′'),
+    document.fonts.load('500 15px "IBM Plex Sans"', 'a'), document.fonts.load('600 15px "IBM Plex Sans"', 'a'),
+    document.fonts.load('400 12px "IBM Plex Mono"', 'aεγθ←′²−·×'), document.fonts.load('500 12px "IBM Plex Mono"', 'aεγθ←′²−·×')]).then(sync, sync);
+}
+window.__reel = { total: TOTAL, scenes: SC.map(s => ({ id: s.id, t0: s.t0, dur: s.dur })), render: x => { started = true; playing = false; narT = null; t = x; render(x); } };
+requestAnimationFrame(frame);
+})();
+</script>
