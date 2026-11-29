@@ -78,7 +78,6 @@ Hard cap 2:50 (Instagram limits reach above 3:00). Caption is exactly two lines:
 <Short name> paper explainer
 Paper: "<exact title>", <first author> et al., <year>
 ```
-Turn on Instagram's "AI info" label (the voice is AI).
 
 ## Checks that caught real bugs
 - Rebuild resets durations: always rerun `narrate.py` after `build.py`.
