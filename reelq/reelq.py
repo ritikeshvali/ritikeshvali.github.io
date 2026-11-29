@@ -202,6 +202,18 @@ def build_prompt(p):
             f"in ~/reels, following ~/reel-kit/README.md exactly.{note} When it is exported and checked, run reelq draft for it. "
             f"If you cannot finish, run: reelq fail {p['doi']} --reason '<short reason>'. Do not ask questions; decide and continue.")
 
+def sync_kit():
+    """Pull the latest reel-kit and Hermes skill from GitHub before every build."""
+    site = os.path.expanduser("~/site")
+    try:
+        subprocess.run(["git", "-C", site, "pull", "-q", "--ff-only"], timeout=120, check=False)
+        src = os.path.join(site, "reelq", "skill", "SKILL.md")
+        dst = os.path.expanduser("~/.hermes/skills/catchinguponai-reels/SKILL.md")
+        if os.path.exists(src):
+            os.makedirs(os.path.dirname(dst), exist_ok=True); open(dst, "w").write(open(src).read())
+    except Exception as e:
+        print("sync_kit:", e, flush=True)
+
 def worker(c):
     b = building(c)
     if b:
@@ -220,6 +232,7 @@ def worker(c):
     pl = planned(c)
     if not pl: return
     p = pl[0]
+    sync_kit()
     os.makedirs(os.path.join(os.path.expanduser("~/reels"), "build-logs"), exist_ok=True)
     log = open(os.path.join(os.path.expanduser("~/reels/build-logs"), re.sub(r"[^a-z0-9.]+", "-", p["doi"]) + ".log"), "a")
     proc = subprocess.Popen(shlex.split(BUILD_CMD) + [build_prompt(p)], stdout=log, stderr=subprocess.STDOUT,
