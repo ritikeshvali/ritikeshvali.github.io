@@ -113,7 +113,16 @@ def tg(method, files=None, **data):
     if not r.get("ok"): raise RuntimeError(f"telegram {method}: {r}")
     return r["result"]
 
-MENU = {"keyboard": [[{"text": "📤 Get 1 reel"}, {"text": "📤 Get 3 reels"}], [{"text": "📋 Status"}]], "resize_keyboard": True, "is_persistent": True}
+MENU = {"keyboard": [[{"text": "📤 Get 1 reel"}, {"text": "📤 Get more…"}], [{"text": "📋 Status"}, {"text": "❓ Help"}]], "resize_keyboard": True, "is_persistent": True}
+COMMANDS = [{"command": "get", "description": "Get N reels to post, e.g. /get 2"}, {"command": "status", "description": "Queue, current build, build list"},
+            {"command": "help", "description": "What this bot does"}]
+HELP = ("This is your reel queue.\n\n"
+        "📤 Get 1 reel: sends the next ready reel with its caption, to post now.\n"
+        "📤 Get more…: asks how many. Or send /get 3. If fewer are ready, you get what's there.\n"
+        "↩️ Put back (under a sent reel): returns it to the front if you didn't post it.\n"
+        "📋 Status: ready queue, what's building, and the build list in order.\n\n"
+        "New drafts arrive here: ✅ Queue, ⏫ Queue first, 🔁 Redo (then type what to change), ❌ Drop.\n\n"
+        "To choose papers, discuss them, or rush one: talk to @catchinguponai_hermes_bot.")
 def say(text, **kw):
     kw.setdefault("reply_markup", MENU)
     return tg("sendMessage", chat_id=CHAT, text=text, **kw)
@@ -171,11 +180,14 @@ def on_callback(c, cb):
 
 def on_text(c, msg):
     t = (msg.get("text") or "").strip(); low = t.lower()
-    m = re.match(r"^(?:/get|📤 get|get)\s*(\d+)?", low)
+    m = re.match(r"^(?:/get|📤 get|get)\s*(\d+)?(?:\s*reels?)?$", low)
     if m: deliver(c, int(m.group(1) or 1)); return
-    if low in ("/status", "status", "📋 status", "/start"): say(status_text(c)); return
-    if low.startswith("/help"):
-        say("Get 1 / Get 3 or /get N: reels to post now.\nStatus: queue, build, build list.\nTo pick papers or rush one, talk to Hermes."); return
+    if low in ("/status", "status", "📋 status"): say(status_text(c)); return
+    if low in ("/help", "/start", "help", "❓ help"): say(HELP); return
+    if "get more" in low:
+        kv_set(c, "await_count", "1"); say(f"How many reels? ({len(queue(c))} ready)"); return
+    if kv_get(c, "await_count") == "1" and re.fullmatch(r"\d{1,2}", t):
+        kv_set(c, "await_count", ""); deliver(c, int(t)); return
     doi = kv_get(c, "await_note")
     if doi:
         kv_set(c, "await_note", "")
@@ -272,7 +284,9 @@ def cmd_run(a):
     c = db(); off = int(kv_get(c, "offset", "0"))
     if not TOKEN or not CHAT: sys.exit("set REELQ_TG_TOKEN and REELQ_TG_CHAT_ID")
     print("reelq running", flush=True)
-    if kv_get(c, "menu_v") != "2": say("Updated: tap 📤 Get 1 / Get 3 when you want reels to post, or send /get N."); kv_set(c, "menu_v", "2")
+    try: tg("setMyCommands", commands=COMMANDS)
+    except Exception as e: print("setMyCommands:", e)
+    if kv_get(c, "menu_v") != "3": say(HELP); kv_set(c, "menu_v", "3")
     while True:
         try:
             ups = requests.get(API + "getUpdates", params={"offset": off, "timeout": 30}, timeout=40).json().get("result", [])
