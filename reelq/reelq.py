@@ -27,6 +27,8 @@ TOKEN = os.environ.get("REELQ_TG_TOKEN", "")
 CHAT = os.environ.get("REELQ_TG_CHAT_ID", "")
 REDO_CMD = os.environ.get("REELQ_REDO_CMD", "")   # gets DOI and note as args
 ALERT_DAYS = int(os.environ.get("REELQ_ALERT_DAYS", "3"))
+BLOB_ACCOUNT = os.environ.get("REELQ_BLOB_ACCOUNT", "")   # uses the VM's managed identity
+BLOB_CONTAINER = os.environ.get("REELQ_BLOB_CONTAINER", "reels")
 API = f"https://api.telegram.org/bot{TOKEN}/"
 
 def now(): return datetime.now(TZ)
@@ -63,6 +65,23 @@ def upsert(c, doi, **f):
         f.setdefault("created", iso()); f["doi"] = doi
         c.execute("insert into papers(" + ",".join(f) + ") values(" + ",".join("?" * len(f)) + ")", tuple(f.values()))
     c.commit()
+
+# ---------- blob ----------
+def blob_upload(doi, files):
+    """Upload files to <container>/<doi-slug>/ and return the folder URL (or '' if not configured)."""
+    if not BLOB_ACCOUNT: return ""
+    from azure.identity import ManagedIdentityCredential
+    from azure.storage.blob import BlobServiceClient, ContentSettings
+    svc = BlobServiceClient(f"https://{BLOB_ACCOUNT}.blob.core.windows.net", credential=ManagedIdentityCredential())
+    cont = svc.get_container_client(BLOB_CONTAINER)
+    slug = re.sub(r"[^a-z0-9.]+", "-", doi.lower()).strip("-")
+    types = {".mp4": "video/mp4", ".jpg": "image/jpeg", ".txt": "text/plain; charset=utf-8", ".json": "application/json"}
+    for name, path in files.items():
+        if path and os.path.exists(path):
+            with open(path, "rb") as f:
+                cont.upload_blob(f"{slug}/{name}", f, overwrite=True,
+                                 content_settings=ContentSettings(content_type=types.get(os.path.splitext(name)[1], "application/octet-stream")))
+    return f"https://{BLOB_ACCOUNT}.blob.core.windows.net/{BLOB_CONTAINER}/{slug}/"
 
 # ---------- telegram ----------
 def tg(method, files=None, **data):
@@ -113,6 +132,13 @@ def cmd_draft(a):
     p = c.execute("select rowid,* from papers where doi=?", (d,)).fetchone()
     m = send_video(p, f"Draft: {p['title'] or d}\n\n{cap}", buttons(p["rowid"]))
     upsert(c, d, msg_id=m.get("message_id")); print("sent for approval", d)
+    try:
+        meta = os.path.join(os.path.dirname(os.path.abspath(a.mp4)), "reelq-meta.json")
+        json.dump({k: p[k] for k in p.keys()}, open(meta, "w"), indent=1)
+        url = blob_upload(d, {"reel.mp4": a.mp4, "cover.jpg": a.cover, "caption.txt": a.caption_file, "meta.json": meta})
+        if url: upsert(c, d, note=(p["note"] or "")); print("stored in blob:", url)
+    except Exception as e:
+        print("blob upload failed (draft still sent):", e)
 
 def queue(c): return c.execute("select * from papers where status='queued' order by queued_at").fetchall()
 

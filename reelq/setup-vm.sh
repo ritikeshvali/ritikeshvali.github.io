@@ -16,7 +16,7 @@ if ! command -v google-chrome >/dev/null; then
 # swap (B2s has 4 GB; export uses 4 Chrome pages)
 [ -f /swapfile ] || { fallocate -l 4G /swapfile; chmod 600 /swapfile; mkswap /swapfile; swapon /swapfile; echo '/swapfile none swap sw 0 0' >> /etc/fstab; }
 python3 -m pip install -q -U pip
-pip3 install --break-system-packages -q playwright requests kokoro-onnx soundfile numpy pillow 2>/dev/null || pip3 install -q playwright requests kokoro-onnx soundfile numpy pillow
+pip3 install --break-system-packages -q azure-identity azure-storage-blob playwright requests kokoro-onnx soundfile numpy pillow 2>/dev/null || pip3 install -q azure-identity azure-storage-blob playwright requests kokoro-onnx soundfile numpy pillow
 # reel kit + reelq, as the reel user
 sudo -u $U -H bash -lc '
   set -e
