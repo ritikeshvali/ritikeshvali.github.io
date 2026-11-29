@@ -20,7 +20,7 @@ CLI (Hermes and you):
 Queue bot: buttons Get 1 / Get 3 / Status, and /get N. Drafts arrive with
 Queue / Queue first / Redo / Drop. Each delivered reel has a "Put back" button.
 """
-import argparse, json, os, re, sqlite3, sys, time, subprocess, shlex
+import argparse, json, os, re, sqlite3, sys, time, subprocess, shlex, threading
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import requests
@@ -56,7 +56,7 @@ def norm_doi(s):
 
 def db():
     os.makedirs(HOME, exist_ok=True)
-    c = sqlite3.connect(DB); c.row_factory = sqlite3.Row
+    c = sqlite3.connect(DB, timeout=30, check_same_thread=False); c.row_factory = sqlite3.Row
     c.execute("""create table if not exists papers(doi text primary key, title text, status text,
         mp4 text, cover text, caption text, note text, msg_id integer,
         created text, updated text, queued_at text, posted_at text)""")
@@ -65,6 +65,7 @@ def db():
         if col not in cols: c.execute(f"alter table papers add column {col} {typ}")
     c.execute("create table if not exists kv(k text primary key, v text)")
     c.execute("update papers set status='sent' where status='posted'")
+    if "REELQ_RUNNING" not in os.environ: pass
     c.commit(); return c
 
 def kv_get(c, k, d=None):
@@ -183,26 +184,40 @@ def next_slot(after=None):
         for s_ in slots_on(after + timedelta(days=k)):
             if s_ > after: return s_
 
+POSTING = threading.Lock()
+
+def post_job(doi, why):
+    """Runs in a background thread so the bot keeps answering. One post at a time."""
+    if not POSTING.acquire(blocking=False): return
+    c = db()
+    try:
+        p = get(c, doi)
+        if not p or p["status"] not in ("queued", "posting"): return
+        upsert(c, doi, status="posting")
+        try:
+            link = ig_post(c, p)
+            upsert(c, doi, status="sent", posted_at=iso())
+            nx = next_slot() if AUTOPOST_H and kv_get(c, "paused") != "1" else None
+            tail = f" Next auto-post {nx.strftime('%a %H:%M')}." if nx else ""
+            say(f"✅ Posted {name(p)}{' (scheduled)' if why == 'auto' else ''}: {link}\n{len(queue(c))} left in the queue.{tail}")
+        except Exception as e:
+            upsert(c, doi, status="queued", prio=edge_prio(c, "queued", True))
+            say(f"⚠️ Posting {name(p)} failed: {str(e)[:300]}\nIt's back at the front of the queue.")
+    finally:
+        POSTING.release()
+
 def autopost(c):
     if not AUTOPOST_H or kv_get(c, "paused") == "1": return
     last = kv_get(c, "last_slot", "")
     due = [s_ for s_ in slots_on(now()) if s_ <= now() and s_.isoformat() > last and now() - s_ < timedelta(hours=1)]
     if not due:
-        if not last: kv_set(c, "last_slot", (next_slot() - timedelta(hours=AUTOPOST_H)).isoformat())
+        if not last and next_slot(): kv_set(c, "last_slot", (next_slot() - timedelta(hours=AUTOPOST_H)).isoformat())
         return
     kv_set(c, "last_slot", due[-1].isoformat())
     q = queue(c)
     if not q: say("⚠️ Posting time, but the queue is empty. Ask Hermes for papers."); return
-    p = q[0]
-    upsert(c, p["doi"], status="posting")
-    try:
-        link = ig_post(c, p)
-        upsert(c, p["doi"], status="sent", posted_at=iso())
-        nx = next_slot()
-        say(f"✅ Posted {name(p)}: {link}\n{len(queue(c))} left. Next post {nx.strftime('%a %H:%M') if nx else '-'}.")
-    except Exception as e:
-        upsert(c, p["doi"], status="queued", prio=edge_prio(c, "queued", True))
-        say(f"⚠️ Auto-post failed for {name(p)}: {str(e)[:300]}\nIt's back at the front of the queue. I'll try again next slot.")
+    if POSTING.locked(): return
+    threading.Thread(target=post_job, args=(q[0]["doi"], "auto"), daemon=True).start()
 
 # ---------- telegram ----------
 def tg(method, files=None, **data):
@@ -319,13 +334,12 @@ def on_text(c, msg):
         nx = next_slot(); sl = [nx + timedelta(hours=AUTOPOST_H * i) for i in range(4)] if nx else []
         say(("⏸ Paused.\n" if kv_get(c, "paused") == "1" else "") + f"Posting every {AUTOPOST_H:g} h. Next: " + ", ".join(x.strftime("%a %H:%M") for x in sl)); return
     if low == "/postnow":
+        if POSTING.locked(): say("⏳ Already posting a reel. I'll send the link when it's live."); return
         q = queue(c)
-        if not q: say("The queue is empty."); return
-        p = q[0]; upsert(c, p["doi"], status="posting")
-        try:
-            link = ig_post(c, p); upsert(c, p["doi"], status="sent", posted_at=iso()); say(f"✅ Posted {name(p)}: {link}")
-        except Exception as e:
-            upsert(c, p["doi"], status="queued", prio=edge_prio(c, "queued", True)); say(f"⚠️ Post failed: {str(e)[:300]}")
+        if not q: say("The queue is empty. Approve a draft first."); return
+        p = q[0]
+        say(f"⏳ Posting {name(p)} to Instagram now. This takes 1 to 3 minutes; I'll send the link when it's live. {len(q)-1} left after this.")
+        threading.Thread(target=post_job, args=(p["doi"], "manual"), daemon=True).start()
         return
     if low in ("/help", "/start", "help", "❓ help"): say(HELP); return
     if "get more" in low:
@@ -448,6 +462,7 @@ def cmd_run(a):
     c = db(); off = int(kv_get(c, "offset", "0"))
     if not TOKEN or not CHAT: sys.exit("set REELQ_TG_TOKEN and REELQ_TG_CHAT_ID")
     print("reelq running", flush=True)
+    c.execute("update papers set status='queued' where status='posting'"); c.commit()
     try: tg("setMyCommands", commands=COMMANDS)
     except Exception as e: print("setMyCommands:", e)
     if kv_get(c, "menu_v") != "4": say(HELP); kv_set(c, "menu_v", "4")
