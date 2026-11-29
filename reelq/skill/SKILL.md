@@ -10,14 +10,23 @@ Two tools on this machine:
 - `reel-kit` at `~/reel-kit` (cloned from github.com/ritikeshvali/ritikeshvali.github.io, folder reel-kit). Read `~/reel-kit/README.md` before building anything and follow it exactly: same palette, fonts, layout, captions, scene arc, voice, and the 2:50 hard cap.
 - `reelq` (command on PATH) owns the queue. Never edit its database. It keys papers by DOI so nothing is made twice.
 
-## Suggesting papers
-When asked for papers (or by the daily job):
+## Talking with Ritikesh about papers
+When he asks for options in a field:
 1. Run `reelq done` to see every paper already handled.
-2. Propose 5 to 8 papers not in that list, grouped by field (RL, interpretability, world models, LLM training, systems...), one line each on why it matters. Use the arXiv ID when there is one.
-3. For each one you list, check `reelq seen <arxiv id or DOI>`; exit code 0 means already handled, so drop it and pick another.
-4. When he picks some, run `reelq suggest <id> --title "<short name>"` for each, then build them one at a time.
+2. Propose 5 to 8 papers not in that list, numbered, grouped by field, one line each on why it matters, with the arXiv ID when there is one. Check each with `reelq seen <id>` (exit 0 = already handled; replace it).
+3. Discuss as long as he wants. Nothing is built until he picks.
 
-## Building one reel
+When he picks papers ("make 3, 1, 5 in that order"):
+- Run `reelq plan <id> --title "<short name>"` for each, in exactly his order. Then reply with the build list from `reelq status`.
+- Do NOT build them yourself in this chat. The reelq worker builds them one at a time, in order, by starting a separate Hermes run per paper, and sends each finished reel to his queue bot.
+
+When he wants one paper rushed ("do X now", "this one first", "urgent"):
+- New paper: `reelq plan <id> --title "<name>" --front`. Already in the build list: `reelq front <id>`. It is built next, right after the current build finishes.
+- If he wants it at the front of the ready queue after approval, tell him to tap "Queue first" on the draft.
+
+He gets reels to post from the queue bot (Get 1 / Get 3 / /get N). You never post or send reels yourself.
+
+## Building one reel (only when started by the reelq worker, or he explicitly asks you to build now)
 1. Read the paper (arXiv PDF or HTML). Verify every number you will show.
 2. `cd ~/reels && ~/reel-kit/new-reel.sh <name>` and rewrite reg.js, paperfn.js, scenes.js, n.json, meta.json using `~/reel-kit/examples/*` as patterns.
 3. `python3 ~/reel-kit/build.py <name> && node --check <name>/chk.cjs`
@@ -30,7 +39,8 @@ When asked for papers (or by the daily job):
    Paper: "<exact title>", <first author> et al., <year>
    ```
 8. `reelq draft <id> --title "<short name>" --mp4 <name>.mp4 --cover <name>-cover.jpg --caption-file caption.txt`
-   This sends the reel to his approval bot with Queue / Redo / Drop buttons. Do not post anything yourself.
+   This stores it in Azure Blob and sends it to his queue bot with Queue / Queue first / Redo / Drop buttons. Do not post anything yourself.
+9. If you cannot finish (paper unreadable, export keeps failing), run `reelq fail <id> --reason "<short reason>"` and stop.
 
 ## Redo
-If asked to redo a paper with a note, change only what the note asks, rebuild, and run `reelq draft` again for the same id.
+A redo comes from the worker with his note in the prompt. Reuse the existing folder in ~/reels, change only what the note asks, re-export, and run `reelq draft` again for the same id.

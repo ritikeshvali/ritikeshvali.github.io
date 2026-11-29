@@ -32,7 +32,6 @@ cp /opt/reelq-src/skill/SKILL.md $H/.hermes/skills/catchinguponai-reels/SKILL.md
 [ -f /etc/reelq.env ] || cat > /etc/reelq.env <<EOV
 REELQ_HOME=$H/reelq-data
 REELQ_TZ=Asia/Kolkata
-REELQ_POST_TIMES=19:00
 REELQ_TG_TOKEN=
 REELQ_TG_CHAT_ID=
 EOV
