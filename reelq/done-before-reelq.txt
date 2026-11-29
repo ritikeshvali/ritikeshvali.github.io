@@ -1,0 +1,19 @@
+1312.5602|DQN
+1707.06347|PPO
+2402.03300|GRPO (DeepSeekMath)
+2305.18290|DPO
+2103.01955|MAPPO
+1803.10122|World Models
+2301.04104|DreamerV3
+1911.08265|MuZero
+2402.15391|Genie
+2506.09985|V-JEPA 2
+2511.08544|LeJEPA
+2501.12948|DeepSeek-R1
+2312.00752|Mamba
+2209.10652|Toy Models of Superposition
+2209.11895|Induction Heads
+1706.03762|Attention Is All You Need
+2106.09685|LoRA
+transformer-circuits:2023-monosemantic-features|Towards Monosemanticity
+openai:2026-matmul-omega-9-4|OpenAI matrix multiplication (omega <= 9/4)

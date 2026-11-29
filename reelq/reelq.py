@@ -291,6 +291,11 @@ def cmd_fail(a):
     c = db(); d = norm_doi(a.doi); r = get(c, d)
     upsert(c, d, status="failed", note=a.reason, pid=None); say(f"⚠️ Couldn't build {name(r) if r else d}: {a.reason}")
 
+def cmd_record(a):
+    """Mark a paper as already made (e.g. reels built before reelq existed) so it is never suggested again."""
+    c = db(); d = norm_doi(a.doi)
+    upsert(c, d, title=a.title, status=a.status, posted_at=iso()); print("recorded", d, a.status)
+
 def cmd_status(a): print(status_text(db()))
 
 def cmd_run(a):
@@ -321,6 +326,7 @@ def main():
     x = s.add_parser("draft"); x.add_argument("doi"); x.add_argument("--mp4", required=True); x.add_argument("--cover")
     x.add_argument("--caption-file", required=True); x.add_argument("--title"); x.set_defaults(f=cmd_draft)
     x = s.add_parser("fail"); x.add_argument("doi"); x.add_argument("--reason", default="unknown"); x.set_defaults(f=cmd_fail)
+    x = s.add_parser("record"); x.add_argument("doi"); x.add_argument("--title"); x.add_argument("--status", default="sent"); x.set_defaults(f=cmd_record)
     x = s.add_parser("status"); x.set_defaults(f=cmd_status)
     x = s.add_parser("run"); x.set_defaults(f=cmd_run)
     a = ap.parse_args(); a.f(a)
