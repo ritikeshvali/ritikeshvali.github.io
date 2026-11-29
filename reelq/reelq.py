@@ -34,7 +34,7 @@ AUTOPOST_H = float(os.environ.get("REELQ_AUTOPOST_EVERY_H", "0"))   # 0 = off; 6
 AUTOPOST_ANCHOR = os.environ.get("REELQ_AUTOPOST_ANCHOR", "09:00")  # first slot of the day; others every AUTOPOST_H hours
 LOW_DAYS = float(os.environ.get("REELQ_LOW_DAYS", "3"))
 LOW = int(os.environ.get("REELQ_LOW_QUEUE", "0")) or max(3, int(round(LOW_DAYS * (24 / AUTOPOST_H if AUTOPOST_H else 1))))
-IG_API = "https://graph.instagram.com/v21.0"
+IG_API = os.environ.get("REELQ_IG_API", "https://graph.instagram.com/v21.0")   # graph.facebook.com for system-user tokens
 BUILD_CMD = os.environ.get("REELQ_BUILD_CMD", os.path.expanduser("~/.local/bin/hermes") + " chat --oneshot -q")
 BUILD_TIMEOUT = int(os.environ.get("REELQ_BUILD_TIMEOUT_MIN", "90")) * 60
 BLOB_ACCOUNT = os.environ.get("REELQ_BLOB_ACCOUNT", "")
@@ -133,6 +133,7 @@ def ig_token(c):
 def ig_refresh(c):
     """Long-lived tokens last 60 days; refresh weekly."""
     tok = ig_token(c); last = kv_get(c, "ig_token_refreshed")
+    if "graph.facebook.com" in IG_API or os.environ.get("REELQ_IG_TOKEN_NEVER_EXPIRES") == "1": return
     if not tok or (last and now() - datetime.fromisoformat(last) < timedelta(days=7)): return
     r = requests.get("https://graph.instagram.com/refresh_access_token", params={"grant_type": "ig_refresh_token", "access_token": tok}, timeout=30).json()
     if r.get("access_token"):
