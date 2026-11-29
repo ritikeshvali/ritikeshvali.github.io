@@ -46,6 +46,7 @@ User=$U
 EnvironmentFile=/etc/reelq.env
 ExecStart=/usr/bin/python3 /usr/local/bin/reelq run
 Restart=always
+KillMode=process
 RestartSec=15
 [Install]
 WantedBy=multi-user.target
