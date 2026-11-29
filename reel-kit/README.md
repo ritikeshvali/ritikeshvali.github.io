@@ -69,6 +69,8 @@ Pick the four role colours per paper (examples: attention = query amber, key cya
 Front page (redrawn, 7 s zoom in), 4 to 6 concept scenes in dependency order (each opens by zooming to its region on the page for 2.3 s then crossfades to its diagram), optional full-system scene with legend, recap scene that fades back to the page. Always one worked example with small real numbers. Each scene answers: what is it, what goes in and out, why it exists.
 
 ## Narration
+**Fixed opener (required, checked by build.py):** the first scene is always `paper`, and its narration always starts with exactly `One paper, built piece by piece.` followed by one sentence naming the source, e.g. `One paper, built piece by piece. Google's twenty seventeen paper, Attention Is All You Need, which introduced the Transformer.` The last scene is always `recap` and starts with `Recap.` Concept scenes start with `First,`, `Second,`, ... in order. build.py refuses to build a reel that breaks these rules.
+
 `n.json`: `{"scenes": {id: text}, "min": {id: seconds}}`. Voice Kokoro `am_michael`, speed 1.12, sentence by sentence. Write for the ear, mark caption-vs-speech with `{shown|spoken}`: `{512|five hundred twelve}`, `{0.14|point one four}`, `{HTTP|H T T P}`. No em dashes, no hype words. Scene length = max(min, clip + 0.9 s), so keep `min` low and let narration set the length.
 `at(sceneId, shownWord, defaultSeconds, n)` returns when the n-th (0-based) occurrence of a shown word is spoken. Shown words are lowercased and stripped to `[a-z0-9.%+−-]`, so use `'0.14'` for `{0.14|...}` and avoid anchoring on sentence-final words (the period stays). Anchor every reveal to a word.
 

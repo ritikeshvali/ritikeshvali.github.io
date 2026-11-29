@@ -26,6 +26,9 @@ When he wants one paper rushed ("do X now", "this one first", "urgent"):
 
 He gets reels to post from the queue bot (Get 1 / Get 3 / /get N). You never post or send reels yourself.
 
+## Non-negotiable format
+Every reel opens on the redrawn paper page with the narration starting exactly `One paper, built piece by piece.` then one sentence naming the paper. Concept scenes start `First,` `Second,` ... and the last scene starts `Recap.` `build.py` refuses to build anything else, so fix n.json if it fails.
+
 ## Building one reel (only when started by the reelq worker, or he explicitly asks you to build now)
 1. Read the paper (arXiv PDF or HTML). Verify every number you will show.
 2. `cd ~/reels && ~/reel-kit/new-reel.sh <name>` and rewrite reg.js, paperfn.js, scenes.js, n.json, meta.json using `~/reel-kit/examples/*` as patterns.
