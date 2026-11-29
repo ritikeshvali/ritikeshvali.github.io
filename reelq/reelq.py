@@ -57,7 +57,7 @@ def db():
         mp4 text, cover text, caption text, note text, msg_id integer,
         created text, updated text, queued_at text, posted_at text)""")
     cols = [r[1] for r in c.execute("pragma table_info(papers)")]
-    for col, typ in [("prio", "real"), ("blob", "text"), ("build_started", "text"), ("pid", "integer")]:
+    for col, typ in [("prio", "real"), ("blob", "text"), ("build_started", "text"), ("pid", "integer"), ("tg_file", "text"), ("archived", "integer")]:
         if col not in cols: c.execute(f"alter table papers add column {col} {typ}")
     c.execute("create table if not exists kv(k text primary key, v text)")
     c.execute("update papers set status='sent' where status='posted'")
@@ -161,6 +161,28 @@ def status_text(c):
     if dr: lines.append(f"👀 Waiting for your approval: {dr}")
     return "\n".join(lines)
 
+def archive(c, p):
+    """Copy an approved reel to the private Telegram archive channel (free, permanent)."""
+    ch = kv_get(c, "archive_chat")
+    if not ch or p["archived"]: return
+    try:
+        if p["tg_file"]:
+            tg("sendVideo", chat_id=ch, video=p["tg_file"], caption=f"{p['caption']}\n\n{p['doi']}"[:1024])
+        else:
+            with open(p["mp4"], "rb") as v:
+                tg("sendVideo", files={"video": v}, chat_id=ch, caption=f"{p['caption']}\n\n{p['doi']}"[:1024])
+        upsert(c, p["doi"], archived=1)
+    except Exception as e:
+        print("archive:", e, flush=True)
+
+def on_member(c, u):
+    ch = u["chat"]
+    if ch.get("type") == "channel" and u["new_chat_member"]["status"] == "administrator" and str(u["from"]["id"]) == CHAT:
+        kv_set(c, "archive_chat", ch["id"])
+        say(f"🗄 Archive connected: {ch.get('title')}. Every reel you approve is copied there.")
+        for p in c.execute("select rowid,* from papers where status in ('queued','sent') and (archived is null or archived=0) and mp4 is not null").fetchall():
+            if os.path.exists(p["mp4"]) or p["tg_file"]: archive(c, p)
+
 def on_callback(c, cb):
     act, rid = cb["data"].split("|", 1)
     tg("answerCallbackQuery", callback_query_id=cb["id"])
@@ -169,6 +191,7 @@ def on_callback(c, cb):
     doi = p["doi"]
     if act in ("q", "f"):
         upsert(c, doi, status="queued", queued_at=iso(), prio=edge_prio(c, "queued", act == "f"))
+        archive(c, get(c, doi))
         pos = [r["doi"] for r in queue(c)].index(doi) + 1
         say(f"✅ Queued: {name(p)} (position {pos} of {len(queue(c))}).")
     elif act == "d":
@@ -285,7 +308,8 @@ def cmd_draft(a):
     except Exception as e:
         print("blob upload failed (draft still sent):", e)
     m = send_video(p, f"Draft: {name(p)}\n\n{cap}", draft_buttons(p["rowid"]))
-    upsert(c, d, msg_id=m.get("message_id")); print("sent for approval", d)
+    fid = (m.get("video") or {}).get("file_id")
+    upsert(c, d, msg_id=m.get("message_id"), tg_file=fid); print("sent for approval", d)
 
 def cmd_fail(a):
     c = db(); d = norm_doi(a.doi); r = get(c, d)
@@ -307,11 +331,13 @@ def cmd_run(a):
     if kv_get(c, "menu_v") != "3": say(HELP); kv_set(c, "menu_v", "3")
     while True:
         try:
-            ups = requests.get(API + "getUpdates", params={"offset": off, "timeout": 30}, timeout=40).json().get("result", [])
+            ups = requests.get(API + "getUpdates", params={"offset": off, "timeout": 30,
+                               "allowed_updates": json.dumps(["message", "callback_query", "my_chat_member"])}, timeout=40).json().get("result", [])
             for u in ups:
                 off = u["update_id"] + 1; kv_set(c, "offset", off)
                 if "callback_query" in u and str(u["callback_query"]["message"]["chat"]["id"]) == CHAT: on_callback(c, u["callback_query"])
                 elif "message" in u and str(u["message"]["chat"]["id"]) == CHAT: on_text(c, u["message"])
+                elif "my_chat_member" in u: on_member(c, u["my_chat_member"])
             worker(c); low_alert(c)
         except Exception as e:
             print("error:", e, flush=True); time.sleep(10)
