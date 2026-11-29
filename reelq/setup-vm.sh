@@ -26,7 +26,7 @@ sudo -u $U -H bash -lc '
   bash ~/reel-kit/setup.sh
 '
 install -m 755 /opt/reelq-src/reelq.py /usr/local/bin/reelq
-[ -f /opt/reelq-src/reelq-connect.sh ] && install -m 755 /opt/reelq-src/reelq-connect.sh /usr/local/bin/reelq-connect
+for f in reelq-connect ig-connect hermes-connect; do [ -f /opt/reelq-src/$f.sh ] && install -m 755 /opt/reelq-src/$f.sh /usr/local/bin/$f; done
 cp /opt/reelq-src/skill/SKILL.md $H/.hermes/skills/catchinguponai-reels/SKILL.md; chown -R $U:$U $H/.hermes
 # env file (tokens filled in later by Ritikesh)
 [ -f /etc/reelq.env ] || cat > /etc/reelq.env <<EOV

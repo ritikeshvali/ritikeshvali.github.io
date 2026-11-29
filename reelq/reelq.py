@@ -30,7 +30,11 @@ DB = os.path.join(HOME, "reelq.db")
 TZ = ZoneInfo(os.environ.get("REELQ_TZ", "Asia/Kolkata"))
 TOKEN = os.environ.get("REELQ_TG_TOKEN", "")
 CHAT = os.environ.get("REELQ_TG_CHAT_ID", "")
-LOW = int(os.environ.get("REELQ_LOW_QUEUE", "3"))          # alert when queued <= this (once a day)
+AUTOPOST_H = float(os.environ.get("REELQ_AUTOPOST_EVERY_H", "0"))   # 0 = off; 6 = every 6 hours
+AUTOPOST_ANCHOR = os.environ.get("REELQ_AUTOPOST_ANCHOR", "09:00")  # first slot of the day; others every AUTOPOST_H hours
+LOW_DAYS = float(os.environ.get("REELQ_LOW_DAYS", "3"))
+LOW = int(os.environ.get("REELQ_LOW_QUEUE", "0")) or max(3, int(round(LOW_DAYS * (24 / AUTOPOST_H if AUTOPOST_H else 1))))
+IG_API = "https://graph.instagram.com/v21.0"
 BUILD_CMD = os.environ.get("REELQ_BUILD_CMD", os.path.expanduser("~/.local/bin/hermes") + " chat --oneshot -q")
 BUILD_TIMEOUT = int(os.environ.get("REELQ_BUILD_TIMEOUT_MIN", "90")) * 60
 BLOB_ACCOUNT = os.environ.get("REELQ_BLOB_ACCOUNT", "")
@@ -104,6 +108,101 @@ def blob_upload(doi, files):
                                  content_settings=ContentSettings(content_type=types.get(os.path.splitext(nm)[1], "application/octet-stream")))
     return f"https://{BLOB_ACCOUNT}.blob.core.windows.net/{BLOB_CONTAINER}/{slug}/"
 
+def blob_slug(doi): return re.sub(r"[^a-z0-9.]+", "-", doi.lower()).strip("-")
+
+def blob_sas_url(doi, name, hours=3):
+    """Short-lived read link (user delegation SAS, signed with the VM identity) so Instagram can fetch the file."""
+    from azure.identity import ManagedIdentityCredential
+    from azure.storage.blob import BlobServiceClient, generate_blob_sas, BlobSasPermissions
+    from datetime import timezone
+    svc = BlobServiceClient(f"https://{BLOB_ACCOUNT}.blob.core.windows.net", credential=ManagedIdentityCredential())
+    t0 = datetime.now(timezone.utc) - timedelta(minutes=5); t1 = t0 + timedelta(hours=hours)
+    key = svc.get_user_delegation_key(t0, t1)
+    blob = f"{blob_slug(doi)}/{name}"
+    sas = generate_blob_sas(BLOB_ACCOUNT, BLOB_CONTAINER, blob, user_delegation_key=key,
+                            permission=BlobSasPermissions(read=True), start=t0, expiry=t1)
+    return f"https://{BLOB_ACCOUNT}.blob.core.windows.net/{BLOB_CONTAINER}/{blob}?{sas}"
+
+# ---------- instagram ----------
+def ig_token(c):
+    env = os.environ.get("REELQ_IG_TOKEN", "")
+    if env and kv_get(c, "ig_token_src") != env[-12:]:      # a new token was pasted: adopt it
+        kv_set(c, "ig_token", env); kv_set(c, "ig_token_src", env[-12:]); kv_set(c, "ig_token_refreshed", iso())
+    return kv_get(c, "ig_token", "")
+
+def ig_refresh(c):
+    """Long-lived tokens last 60 days; refresh weekly."""
+    tok = ig_token(c); last = kv_get(c, "ig_token_refreshed")
+    if not tok or (last and now() - datetime.fromisoformat(last) < timedelta(days=7)): return
+    r = requests.get("https://graph.instagram.com/refresh_access_token", params={"grant_type": "ig_refresh_token", "access_token": tok}, timeout=30).json()
+    if r.get("access_token"):
+        kv_set(c, "ig_token", r["access_token"]); kv_set(c, "ig_token_refreshed", iso())
+    else:
+        say(f"⚠️ Instagram token refresh failed: {str(r)[:200]}. Run ig-connect with a new token.")
+        kv_set(c, "ig_token_refreshed", iso())
+
+def ig_post(c, p):
+    """Publish one reel. Returns the permalink. Raises on failure."""
+    tok = ig_token(c); uid = os.environ.get("REELQ_IG_USER_ID") or kv_get(c, "ig_user_id")
+    if not tok or not uid: raise RuntimeError("Instagram is not connected (run ig-connect)")
+    if not p["blob"]:
+        url = blob_upload(p["doi"], {"reel.mp4": p["mp4"], "cover.jpg": p["cover"]}); upsert(c, p["doi"], blob=url)
+    data = {"media_type": "REELS", "video_url": blob_sas_url(p["doi"], "reel.mp4"), "caption": p["caption"],
+            "share_to_feed": "true", "access_token": tok}
+    if p["cover"]: data["cover_url"] = blob_sas_url(p["doi"], "cover.jpg")
+    r = requests.post(f"{IG_API}/{uid}/media", data=data, timeout=60).json()
+    cid = r.get("id")
+    if not cid: raise RuntimeError(f"create container: {r}")
+    for _ in range(60):                                   # up to ~10 minutes of processing
+        st = requests.get(f"{IG_API}/{cid}", params={"fields": "status_code,status", "access_token": tok}, timeout=30).json()
+        if st.get("status_code") == "FINISHED": break
+        if st.get("status_code") in ("ERROR", "EXPIRED"): raise RuntimeError(f"processing: {st}")
+        time.sleep(10)
+    else:
+        raise RuntimeError("processing timed out")
+    r = requests.post(f"{IG_API}/{uid}/media_publish", data={"creation_id": cid, "access_token": tok}, timeout=60).json()
+    mid = r.get("id")
+    if not mid: raise RuntimeError(f"publish: {r}")
+    link = requests.get(f"{IG_API}/{mid}", params={"fields": "permalink", "access_token": tok}, timeout=30).json().get("permalink", "")
+    return link or f"media id {mid}"
+
+def slots_on(day):
+    if not AUTOPOST_H: return []
+    h, m = map(int, AUTOPOST_ANCHOR.split(":"))
+    base = day.replace(hour=h, minute=m, second=0, microsecond=0) - timedelta(days=1)
+    out, t = [], base
+    while t < day.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1):
+        if t.date() == day.date(): out.append(t)
+        t += timedelta(hours=AUTOPOST_H)
+    return out
+
+def next_slot(after=None):
+    after = after or now()
+    for k in range(3):
+        for s_ in slots_on(after + timedelta(days=k)):
+            if s_ > after: return s_
+
+def autopost(c):
+    if not AUTOPOST_H or kv_get(c, "paused") == "1": return
+    last = kv_get(c, "last_slot", "")
+    due = [s_ for s_ in slots_on(now()) if s_ <= now() and s_.isoformat() > last and now() - s_ < timedelta(hours=1)]
+    if not due:
+        if not last: kv_set(c, "last_slot", (next_slot() - timedelta(hours=AUTOPOST_H)).isoformat())
+        return
+    kv_set(c, "last_slot", due[-1].isoformat())
+    q = queue(c)
+    if not q: say("⚠️ Posting time, but the queue is empty. Ask Hermes for papers."); return
+    p = q[0]
+    upsert(c, p["doi"], status="posting")
+    try:
+        link = ig_post(c, p)
+        upsert(c, p["doi"], status="sent", posted_at=iso())
+        nx = next_slot()
+        say(f"✅ Posted {name(p)}: {link}\n{len(queue(c))} left. Next post {nx.strftime('%a %H:%M') if nx else '-'}.")
+    except Exception as e:
+        upsert(c, p["doi"], status="queued", prio=edge_prio(c, "queued", True))
+        say(f"⚠️ Auto-post failed for {name(p)}: {str(e)[:300]}\nIt's back at the front of the queue. I'll try again next slot.")
+
 # ---------- telegram ----------
 def tg(method, files=None, **data):
     if not TOKEN: print("[tg stub]", method, {k: str(v)[:90] for k, v in data.items()}); return {"message_id": 0}
@@ -115,6 +214,8 @@ def tg(method, files=None, **data):
 
 MENU = {"keyboard": [[{"text": "📤 Get 1 reel"}, {"text": "📤 Get more…"}], [{"text": "📋 Status"}, {"text": "❓ Help"}]], "resize_keyboard": True, "is_persistent": True}
 COMMANDS = [{"command": "get", "description": "Get N reels to post, e.g. /get 2"}, {"command": "status", "description": "Queue, current build, build list"},
+            {"command": "schedule", "description": "Next auto-post times"}, {"command": "pause", "description": "Pause auto-posting"},
+            {"command": "resume", "description": "Resume auto-posting"}, {"command": "postnow", "description": "Post the next reel to Instagram now"},
             {"command": "help", "description": "What this bot does"}]
 HELP = ("This is your reel queue.\n\n"
         "📤 Get 1 reel: sends the next ready reel with its caption, to post now.\n"
@@ -122,6 +223,7 @@ HELP = ("This is your reel queue.\n\n"
         "↩️ Put back (under a sent reel): returns it to the front if you didn't post it.\n"
         "📋 Status: ready queue, what's building, and the build list in order.\n\n"
         "New drafts arrive here: ✅ Queue, ⏫ Queue first, 🔁 Redo (then type what to change), ❌ Drop.\n\n"
+        "Auto-posting: the next queued reel goes to Instagram on schedule. /schedule, /pause, /resume, /postnow.\n\n"
         "To choose papers, discuss them, or rush one: talk to @catchinguponai_hermes_bot.")
 def say(text, **kw):
     kw.setdefault("reply_markup", MENU)
@@ -150,7 +252,7 @@ def deliver(c, n):
         say(p["caption"])                       # plain text, easy to long-press and copy
         upsert(c, p["doi"], status="sent", posted_at=iso())
     left = len(queue(c))
-    say(f"Sent {len(q)} reel(s){' (only ' + str(len(q)) + ' were queued)' if len(q) < n else ''}. {left} left in the queue. Turn on Instagram's AI info label.")
+    say(f"Sent {len(q)} reel(s){' (only ' + str(len(q)) + ' were queued)' if len(q) < n else ''}. {left} left in the queue.")
 
 def status_text(c):
     b = building(c); pl = planned(c); q = queue(c)
@@ -159,6 +261,9 @@ def status_text(c):
     lines += [f"🛠 Building: {name(b)}" if b else "🛠 Building: nothing"]
     lines += [f"🗂 Build list: {len(pl)}"] + [f"   {i+1}. {name(p)}" for i, p in enumerate(pl[:10])]
     if dr: lines.append(f"👀 Waiting for your approval: {dr}")
+    if AUTOPOST_H:
+        nx = next_slot()
+        lines.append("⏸ Auto-posting paused" if kv_get(c, "paused") == "1" else f"⏰ Next auto-post: {nx.strftime('%a %H:%M') if nx else '-'} (every {AUTOPOST_H:g} h)")
     return "\n".join(lines)
 
 def archive(c, p):
@@ -206,6 +311,21 @@ def on_text(c, msg):
     m = re.match(r"^(?:/get|📤 get|get)\s*(\d+)?(?:\s*reels?)?$", low)
     if m: deliver(c, int(m.group(1) or 1)); return
     if low in ("/status", "status", "📋 status"): say(status_text(c)); return
+    if low == "/pause": kv_set(c, "paused", "1"); say("⏸ Auto-posting paused. /resume to restart."); return
+    if low == "/resume": kv_set(c, "paused", "0"); nx = next_slot(); say(f"▶️ Auto-posting on. Next post {nx.strftime('%a %d %b %H:%M') if nx else '-'}."); return
+    if low == "/schedule":
+        if not AUTOPOST_H: say("Auto-posting is off."); return
+        nx = next_slot(); sl = [nx + timedelta(hours=AUTOPOST_H * i) for i in range(4)] if nx else []
+        say(("⏸ Paused.\n" if kv_get(c, "paused") == "1" else "") + f"Posting every {AUTOPOST_H:g} h. Next: " + ", ".join(x.strftime("%a %H:%M") for x in sl)); return
+    if low == "/postnow":
+        q = queue(c)
+        if not q: say("The queue is empty."); return
+        p = q[0]; upsert(c, p["doi"], status="posting")
+        try:
+            link = ig_post(c, p); upsert(c, p["doi"], status="sent", posted_at=iso()); say(f"✅ Posted {name(p)}: {link}")
+        except Exception as e:
+            upsert(c, p["doi"], status="queued", prio=edge_prio(c, "queued", True)); say(f"⚠️ Post failed: {str(e)[:300]}")
+        return
     if low in ("/help", "/start", "help", "❓ help"): say(HELP); return
     if "get more" in low:
         kv_set(c, "await_count", "1"); say(f"How many reels? ({len(queue(c))} ready)"); return
@@ -269,7 +389,8 @@ def low_alert(c):
     last = kv_get(c, "last_alert")
     if last and now() - datetime.fromisoformat(last) < timedelta(days=1): return
     kv_set(c, "last_alert", iso())
-    say(f"⏳ Only {n} reel(s) left in the queue. Message Hermes for the next papers.")
+    days = f" (about {n * AUTOPOST_H / 24:.1f} days of posts)" if AUTOPOST_H else ""
+    say(f"⏳ Only {n} reel(s) left in the queue{days}. Message Hermes for the next papers.")
 
 # ---------- CLI ----------
 def cmd_seen(a):
@@ -328,7 +449,7 @@ def cmd_run(a):
     print("reelq running", flush=True)
     try: tg("setMyCommands", commands=COMMANDS)
     except Exception as e: print("setMyCommands:", e)
-    if kv_get(c, "menu_v") != "3": say(HELP); kv_set(c, "menu_v", "3")
+    if kv_get(c, "menu_v") != "4": say(HELP); kv_set(c, "menu_v", "4")
     while True:
         try:
             ups = requests.get(API + "getUpdates", params={"offset": off, "timeout": 30,
@@ -338,7 +459,7 @@ def cmd_run(a):
                 if "callback_query" in u and str(u["callback_query"]["message"]["chat"]["id"]) == CHAT: on_callback(c, u["callback_query"])
                 elif "message" in u and str(u["message"]["chat"]["id"]) == CHAT: on_text(c, u["message"])
                 elif "my_chat_member" in u: on_member(c, u["my_chat_member"])
-            worker(c); low_alert(c)
+            worker(c); autopost(c); low_alert(c); ig_refresh(c)
         except Exception as e:
             print("error:", e, flush=True); time.sleep(10)
 
