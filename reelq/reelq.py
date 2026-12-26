@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """reelq: build order, approval queue and on-demand delivery for catchinguponai reels.
 No LLM inside: it only stores state, talks to the Telegram queue bot, and starts
 one Hermes build at a time.
