@@ -433,7 +433,7 @@ def cmd_draft(a):
     c = db(); d = norm_doi(a.doi); cap = open(a.caption_file).read().strip()
     for f in (a.mp4, a.cover):
         if f and not os.path.exists(f): sys.exit(f"missing {f}")
-    upsert(c, d, mp4=os.path.abspath(a.mp4), cover=os.path.abspath(a.cover) if a.cover else None,
+    upsert(c, d, blob=None, tg_file=None, mp4=os.path.abspath(a.mp4), cover=os.path.abspath(a.cover) if a.cover else None,   # never keep an older video's copy
            caption=cap, status="drafted", pid=None, **({"title": a.title} if a.title else {}))
     p = get(c, d)
     try:
