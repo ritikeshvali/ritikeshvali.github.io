@@ -1,0 +1,2 @@
+Cosmos 3 paper explainer
+Paper: "Cosmos 3: Omnimodal World Models for Physical AI", NVIDIA, 2026

@@ -5,9 +5,9 @@ description: Suggest research papers and build narrated Instagram explainer reel
 
 # catchinguponai reels
 
-Ritikesh's Instagram page catchinguponai posts one narrated 9:16 paper explainer reel per day.
+Ritikesh's Instagram page catchinguponai posts narrated 9:16 paper reels of about 30 seconds.
 Two tools on this machine:
-- `reel-kit` at `~/reel-kit` (cloned from github.com/ritikeshvali/ritikeshvali.github.io, folder reel-kit). Read `~/reel-kit/README.md` before building anything and follow it exactly: same palette, fonts, layout, captions, scene arc, voice, and the 2:50 hard cap.
+- `reel-kit` at `~/reel-kit` (cloned from github.com/ritikeshvali/ritikeshvali.github.io). Read `~/reel-kit/README.md` before building anything and follow it exactly.
 - `reelq` (command on PATH) owns the queue. Never edit its database. It keys papers by DOI so nothing is made twice.
 
 ## Talking with Ritikesh about papers
@@ -24,26 +24,24 @@ When he wants one paper rushed ("do X now", "this one first", "urgent"):
 - New paper: `reelq plan <id> --title "<name>" --front`. Already in the build list: `reelq front <id>`. It is built next, right after the current build finishes.
 - If he wants it at the front of the ready queue after approval, tell him to tap "Queue first" on the draft.
 
-He gets reels to post from the queue bot (Get 1 / Get 3 / /get N). You never post or send reels yourself.
-
-## Non-negotiable format
-Every reel opens on the redrawn paper page with the narration starting exactly `One paper, built piece by piece.` then one sentence naming the paper. Concept scenes start `First,` `Second,` ... and the last scene starts `Recap.` `build.py` refuses to build anything else, so fix n.json if it fails.
+The queue bot posts approved reels on its own schedule. You never post reels yourself.
 
 ## Building one reel (only when started by the reelq worker, or he explicitly asks you to build now)
-1. Read the paper (arXiv PDF or HTML). Verify every number you will show.
-2. `cd ~/reels && ~/reel-kit/new-reel.sh <name>` and rewrite reg.js, paperfn.js, scenes.js, n.json, meta.json using `~/reel-kit/examples/*` as patterns.
-3. `python3 ~/reel-kit/build.py <name> && node --check <name>/chk.cjs`
-4. `python3 ~/reel-kit/narrate.py <name>/<name>-reel.html <name>/n.json <name>/aud`; total of the printed durations must be under 170 s, else shorten n.json and rerun.
-5. `python3 ~/reel-kit/check.py <name>/<name>-reel.html <name>/g.png 0.5,1.9,2.9,3.9,4.9,5.9 zones`, look at the image, fix overlaps (rebuild, narrate again).
-6. `cd <name> && rm -rf frames && python3 ~/reel-kit/export.py <name>-reel.html aud <name>.mp4 <name>-cover.jpg 3.2`; check with ffprobe that it is under 180 s.
-7. Write the caption file, exactly two lines:
-   ```
-   <Short name> paper explainer
-   Paper: "<exact title>", <first author> et al., <year>
-   ```
-8. `reelq draft <id> --title "<short name>" --mp4 <name>.mp4 --cover <name>-cover.jpg --caption-file caption.txt`
-   This stores it in Azure Blob and sends it to his queue bot with Queue / Queue first / Redo / Drop buttons. Do not post anything yourself.
-9. If you cannot finish (paper unreadable, export keeps failing), run `reelq fail <id> --reason "<short reason>"` and stop.
+1. Read `~/reel-kit/README.md`, then `script.json` and `scenes.js` in both folders under `~/reel-kit/short/examples/`.
+2. Read the paper's full text (arXiv HTML or PDF). Note every number you will use and where it is in the paper.
+3. Write `~/reels/<name>/script.json` and `~/reels/<name>/scenes.js`.
+4. `python3 ~/reel-kit/short/narrate.py ~/reels/<name>` until it passes.
+5. `python3 ~/reel-kit/short/render.py ~/reels/<name> check` until it prints CHECK OK. Then open `~/reels/<name>/check.jpg` and look at it: fix empty frames, overlaps and anything unclear.
+6. `python3 ~/reel-kit/short/render.py ~/reels/<name> film`
+7. `cd ~/reels/<name> && reelq draft <id> --title "<short name>" --mp4 <name>.mp4 --cover <name>-cover.jpg --caption-file caption.txt && echo <id> >> ~/reelq-data/new-format.txt`
+   This sends it to his queue bot with Queue / Queue first / Redo / Drop. Never post anything yourself.
+8. If you cannot finish, run `reelq fail <id> --reason "<short reason>"` and stop.
+
+## Ready-made reels
+When he says "load the ready reels": `git -C ~/site pull -q --ff-only && bash ~/site/reelq/ready/load.sh`. It sends reels that were already made elsewhere to his queue bot for approval. Tell him what it printed.
+
+## Old-format reels
+When he says "rebuild the old queue": `git -C ~/site pull -q --ff-only && bash ~/site/reelq/rebuild-queued.sh`. It takes every queued reel in the old 2:30 format out of the queue and puts the paper back on the build list, so it is remade in the current format. Only run it when he asks. Tell him what it printed.
 
 ## Redo
-A redo comes from the worker with his note in the prompt. Reuse the existing folder in ~/reels, change only what the note asks, re-export, and run `reelq draft` again for the same id.
+A redo comes from the worker with his note in the prompt. Reuse the existing folder in ~/reels, change only what the note asks, run narrate, check and film again, and run `reelq draft` again for the same id.

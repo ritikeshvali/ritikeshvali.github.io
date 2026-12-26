@@ -1,88 +1,58 @@
-# Reel kit
+# Reel kit: 30 second paper reels
 
-Builds a narrated 9:16 explainer reel of a research paper: redrawn paper page, zoom into each part, animated diagram per part, AI voice, word-synced captions, Instagram safe zones. Output: MP4 + cover.
+Every Instagram reel for catchinguponai is built this way. Approved by Ritikesh on 26 Dec 2026 with the Cosmos 3 reel. The old 2:30 format (`LONG-FORMAT.md`, `build.py`, `engine.html`, `parts/`, `examples/`) is retired: do not use it for reels.
 
-Everything is a single HTML canvas page (`engine.html` plus per-paper scene code), driven by one pure function `render(t)`. The MP4 is made by stepping `render(t)` frame by frame in headless Chrome.
+A viewer who has never read a paper should follow it on mute, and it must be honest: an overview of the whole paper, never clickbait.
 
-## Requirements
-Linux or macOS sandbox with Python 3, Node 18+, ffmpeg, Google Chrome (`/usr/bin/google-chrome`), Playwright for Python, and network access to GitHub and npm (not HuggingFace or Google Fonts).
-
-```
-bash setup.sh        # Kokoro voice model + IBM Plex / Source Serif fonts (cached in ~/.cache)
-```
-
-## Folder map
+## Files
 | Path | What |
 |---|---|
-| `engine.html` | Page shell, CSS palette variables, canvas helpers, caption and audio code, export hook. Do not edit per paper. |
-| `parts/` | Shared JS: `head.js` (CW, `at()` word-sync helper), `view.js` (camera `viewFor`), `helpers.js` (`bars`, `chip`, `ring`, `mini`), `shared.js` (`lbl`, `box2`) |
-| `examples/attention/` | Complete worked example: `reg.js` (zoom regions), `paperfn.js` (redrawn page), `scenes.js` (scenes), `n.json` (narration), `meta.json` |
-| `examples/induction-heads/` | Interpretability paper, circuit diagrams |
-| `examples/lora/` | Method paper with parameter counts, forward-pass diagram, bar charts |
-| `examples/monosemanticity/` | Autoencoder diagram, feature tiles, evaluation bars |
-| `build.py` | `python3 build.py <paper_dir>` joins parts + paper files into `<name>-reel.html` |
-| `new-reel.sh` | `./new-reel.sh <name>` copies the attention example into a new folder to edit |
-| `narrate.py` | `python3 narrate.py <reel.html> <n.json> <aud_dir>`: Kokoro voice, per-word timings, embeds audio and caption cues into the HTML (~2 min) |
-| `check.py` | `python3 check.py <reel.html> <grid.png> <scene.frac,...> [zones]`: frame grid with optional safe-zone overlay. `3.5` = scene 3 at 50% |
-| `export.py` | `python3 export.py <reel.html> <aud_dir> <out.mp4> [cover.jpg] [cover_time_s]` |
+| `setup.sh` | voice model and fonts, once per machine |
+| `short/lib.js` | drawing library, headline, paper page, captions, citation lines, checks. Never edit per paper |
+| `short/narrate.py` | `python3 narrate.py <dir>`: format check, voice, word timing |
+| `short/render.py` | `python3 render.py <dir> check` then `python3 render.py <dir> film` |
+| `short/examples/cosmos-3/` | the approved reference. Read both files before starting |
+| `short/examples/jit-worlds/` | second example: one small illustrated world reused in every scene |
 
 ## Workflow
-1. `bash setup.sh` (once per sandbox).
-2. Read the paper (alphaXiv for arXiv papers, web fetch otherwise). Verify every number you will show.
-3. `./new-reel.sh mypaper`, then rewrite `reg.js`, `paperfn.js`, `scenes.js`, `n.json`, `meta.json` for the new paper. Keep the same structure and helper calls as `examples/attention`.
-4. `python3 build.py mypaper && node --check mypaper/chk.cjs`
-5. `python3 narrate.py mypaper/<name>-reel.html mypaper/n.json mypaper/aud` (rerun after every rebuild: rebuilding resets scene durations).
-6. Add up scene durations (printed by narrate.py). Must be **under 2:50**. If not, shorten `n.json` and rerun.
-7. `python3 check.py ... g.png 0.5,1.9,2.9,... zones`, look at the grid, fix overlaps, rebuild, narrate again.
-8. `rm -rf frames && python3 export.py ...` **in the foreground** (a backgrounded export gets killed when the call ends). Confirm with `ffprobe` that the MP4 is under 180 s.
+1. Read the paper itself (full text, not only the abstract). Write down the exact numbers you will use and where they are.
+2. `mkdir -p ~/reels/<name>` and write `script.json` and `scenes.js` there, using the examples as patterns.
+3. `python3 ~/reel-kit/short/narrate.py ~/reels/<name>`. Fix `script.json` until it passes. Aim for 28 to 33 s; over 38 s is refused.
+4. `python3 ~/reel-kit/short/render.py ~/reels/<name> check`. Fix every PROBLEM, then **look at `check.jpg`** (4 frames per scene, unsafe zones in red). Fix empty frames, drawings that touch red, drawings that overlap, and anything a stranger would not understand.
+5. `python3 ~/reel-kit/short/render.py ~/reels/<name> film` writes `<name>.mp4`, `<name>-cover.jpg` and `caption.txt`.
 
-## Design tokens (fixed)
-Dark single look. Colours are semantic per reel, with a legend in the full-system and recap scenes.
+If you change `script.json`, run narrate again before check.
 
-| Token | Hex | Use |
-|---|---|---|
-| `--bg` | `#0a0e18` | page background |
-| `--stage` | `#101624` | canvas background |
-| `--stage-2` | `#19213a` | panels, boxes |
-| `--line` | `#2e3956` | borders |
-| `--ink` | `#e9edf5` | main text |
-| `--muted` | `#8f9bb5` | secondary text |
-| `--paper` / `--paper-2` | `#eef0f4` / `#dde1e9` | redrawn source page |
-| `--paper-ink` / `--paper-bar` | `#1b2130` / `#c2c7d2` | page text / grey body-text bars |
-| `--hl` | `#f6c744` | highlight, target, goal, current caption word |
-| `--mark` | `#e0522e` | highlighter on the page and mini page marker |
-| `--online` | `#f0a63a` | amber role |
-| `--offline` | `#4cc4dc` | cyan role |
-| `--target` | `#b59af2` | violet role |
-| `--loss` | `#f2766b` | coral role |
+## The story (5 to 7 scenes, 90 to 120 words)
+| Scene | Job |
+|---|---|
+| `hook` | The problem or result in everyday words, then "This paper from X ...", then its name |
+| 2 to 4 middle scenes | The one core idea, how it works, and the main result with a real number against a real comparison |
+| `catch` | One honest limitation from the paper |
+| `end` | One closing sentence, usually starting with "But", saying why it still matters. It should answer the headline |
 
-Fonts: Source Serif 4 (titles, `F.d`), IBM Plex Sans (body, `F.b`), IBM Plex Mono (diagram labels, `F.m`).
-Pick the four role colours per paper (examples: attention = query amber, key cyan, value violet, score coral). Gold is always highlight/goal.
+**Headline** (3 lines, 21 characters each at most, on screen from the first frame): what the paper lets you do, in plain words. A stranger must understand it without the voice. Good: "1 AI model doing / the work of 3 / inside a robot". Bad: "100 custom GPT-3s, 35 TB to 354 GB", because nobody knows why that matters.
 
-## Layout rules
-- Logical canvas 540 x 960. Scene layer is drawn inside `translate(40,112) scale(0.76)`, so diagrams live in x 0..540, y ~100..580 logical. Diagram text at least 13 px.
-- Captions are drawn unscaled: centre x 245, max width 380, baseline 712, at most 2 lines, 34 px weight 600, current word on a gold pill.
-- Instagram safe area is x 40..450, y 112..820 on the 540 x 960 frame. Nothing important outside it.
-- Header: big short title top-left, sub line, "in the paper" + section name top-right with a mini page and a red mark showing where in the page the scene zooms.
+**Tone**: a friend explaining it. Short spoken sentences, small questions ("The trick?"), everyday comparisons. Explain or avoid every technical term.
 
-## Scene arc
-Front page (redrawn, 7 s zoom in), 4 to 6 concept scenes in dependency order (each opens by zooming to its region on the page for 2.3 s then crossfades to its diagram), optional full-system scene with legend, recap scene that fades back to the page. Always one worked example with small real numbers. Each scene answers: what is it, what goes in and out, why it exists.
+**Never**: "next post", "follow", "link in bio", "swipe", "Recap", "One paper, built piece by piece", hype words, em dashes, a person or avatar on screen.
 
-## Narration
-**Fixed opener (required, checked by build.py):** the first scene is always `paper`, and its narration always starts with exactly `One paper, built piece by piece.` followed by one sentence naming the source, e.g. `One paper, built piece by piece. Google's twenty seventeen paper, Attention Is All You Need, which introduced the Transformer.` The last scene is always `recap` and starts with `Recap.` Concept scenes start with `First,`, `Second,`, ... in order. build.py refuses to build a reel that breaks these rules.
+**Honesty**: every claim must be in the paper. Say "in simulation", "after extra training" or "in their tests" when that is the case. If the headline number and the result come from different versions of the model, say so on screen.
 
-`n.json`: `{"scenes": {id: text}, "min": {id: seconds}}`. Voice Kokoro `am_michael`, speed 1.12, sentence by sentence. Write for the ear, mark caption-vs-speech with `{shown|spoken}`: `{512|five hundred twelve}`, `{0.14|point one four}`, `{HTTP|H T T P}`. No em dashes, no hype words. Scene length = max(min, clip + 0.9 s), so keep `min` low and let narration set the length.
-`at(sceneId, shownWord, defaultSeconds, n)` returns when the n-th (0-based) occurrence of a shown word is spoken. Shown words are lowercased and stripped to `[a-z0-9.%+−-]`, so use `'0.14'` for `{0.14|...}` and avoid anchoring on sentence-final words (the period stays). Anchor every reveal to a word.
+**Who made it** (`cite`): the company if people know it ("NVIDIA, 2026"), otherwise the first author ("Zhang et al., 2024"), or both ("Zhao et al., Tencent, 2026"). The kit shows it from the first frame, on the paper page, under every scene and at the end.
 
-## Length and caption
-Hard cap 2:50 (Instagram limits reach above 3:00). Caption is exactly two lines:
-```
-<Short name> paper explainer
-Paper: "<exact title>", <first author> et al., <year>
-```
+## script.json
+`name` (folder and file name), `short`, `title` (exact), `cite`, `arxiv` (e.g. `arXiv 2606.02800`), `headline` (3 lines), `gold` (which line is highlighted, 0 to 2), `scenes` (`id`, `say`). First id `hook`, last id `end`. Write `{shown|spoken}` when the caption and the voice differ: `{40%|forty percent}`, `{3D|three D}`. Spell names the way they sound if the voice gets them wrong: `{LoRA|Lora}`.
 
-## Checks that caught real bugs
-- Rebuild resets durations: always rerun `narrate.py` after `build.py`.
-- `rm -rf frames` before each export.
-- Labels collide with arrows and tiles: look at the grid at late fractions of each scene.
-- Anchors that do not match fall back to defaults silently: print the cue times and confirm each anchor word is found.
+## scenes.js
+Define `const SCENES = { hook(x, u, p) {...}, <id>(x, u) {...}, ... }`. `x` is seconds since the reel started, `u` seconds since the scene started, `p` how far the paper page has popped up (fade your drawing out with `1 - p`). Everything must be a pure function of time.
+
+- Canvas is 540 x 960. Draw between **x 48 and 440, y 200 and 590** (hook: y 312 to 600). Titles go through `head()`. The kit draws the headline, page, captions and citations itself.
+- `at('scene', 'word', n)` gives the time a word is spoken. Tie every reveal to a word.
+- Something must be visible and moving within 0.3 s of every scene start, and something should change every 2 to 4 s.
+- Pick **one concrete picture** (a robot arm with a cup, a little landscape) and reuse it in several scenes. Prefer drawing the thing itself to boxes with labels. No abstract node graphs.
+- Helpers: `A` opacity, `X` move/scale, `R` rounded box, `T` text, `head`, `mark`, `note`, `tile`, `arrow`, `bars`, `squares`, `eo`/`io`/`bk` easing, `sg` progress, `lp` mix, `rnd` stable random. See `lib.js`.
+- Colours: `C.vi` the paper's method, `C.co` rivals and problems, `C.am` and `C.cy` parts, `C.gr` finished or good, `C.hl` highlight. Text at least 14 px, normally 20 or more.
+- Never draw real logos, brand characters or real people.
+
+Voice is Kokoro `af_heart`, set in `narrate.py`. Do not change it.

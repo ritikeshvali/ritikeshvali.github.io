@@ -1,0 +1,17 @@
+{
+  "name": "jit-worlds",
+  "short": "Just-in-Time Worlds",
+  "title": "Just-in-Time Worlds: An Agentic World Model That Grows Where You Go",
+  "cite": "Zhao et al., Tencent, 2026",
+  "arxiv": "arXiv 2612.22951",
+  "headline": ["A game world that", "builds itself", "as you walk"],
+  "gold": 1,
+  "scenes": [
+    {"id": "hook", "say": "Imagine a game world that doesn't exist until you walk into it. This paper, from Tencent and Zhejiang University, builds it just ahead of you. It's called Just-in-Time Worlds."},
+    {"id": "boxes", "say": "The trick? An AI agent only places simple boxes. Tree here, bench there. Then a video model paints over them."},
+    {"id": "alive", "say": "And it keeps going when you look away. A duck can swim off, and it's somewhere new when you look back."},
+    {"id": "speed", "say": "Laying out a new area takes {1.5|one and a half} seconds. With rough {3D|three D} shapes, it takes {14|fourteen}."},
+    {"id": "catch", "say": "It's not perfect. They ran it on four GPUs, and small movements can still look off."},
+    {"id": "end", "say": "But a game world no longer has to be finished before you step in."}
+  ]
+}

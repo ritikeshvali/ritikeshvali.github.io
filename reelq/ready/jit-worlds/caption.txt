@@ -1,0 +1,2 @@
+Just-in-Time Worlds paper explainer
+Paper: "Just-in-Time Worlds: An Agentic World Model That Grows Where You Go", Zhao et al., Tencent, 2026

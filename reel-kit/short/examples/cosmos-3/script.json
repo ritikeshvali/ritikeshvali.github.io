@@ -1,0 +1,17 @@
+{
+  "name": "cosmos-3",
+  "short": "Cosmos 3",
+  "title": "Cosmos 3: Omnimodal World Models for Physical AI",
+  "cite": "NVIDIA, 2026",
+  "arxiv": "arXiv 2606.02800",
+  "headline": ["1 AI model doing", "the work of 3", "inside a robot"],
+  "gold": 1,
+  "scenes": [
+    {"id": "hook", "say": "A home robot might need {3|three} AI models: one to see, one to predict, and one to move. This paper from NVIDIA does it all with one. It's called Cosmos {3|three}."},
+    {"id": "data", "say": "The trick? It treats movement as data, just like words, video, and sound."},
+    {"id": "modes", "say": "Give it a move, and it predicts the video. Give it a video, and it works out the move. Give it a task, and it plans both."},
+    {"id": "result", "say": "With extra robot training, it finished {40%|forty percent} of tasks in a simulated test. The best rival got {28%|twenty-eight}."},
+    {"id": "catch", "say": "So no, it won't clean your kitchen yet. It still fails more than half the time."},
+    {"id": "end", "say": "But one model can now do what used to take three."}
+  ]
+}
