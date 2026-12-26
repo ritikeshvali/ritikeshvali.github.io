@@ -41,7 +41,7 @@ The queue bot posts approved reels on its own schedule. You never post reels you
 When he says "load the ready reels": `git -C ~/site pull -q --ff-only && bash ~/site/reelq/ready/load.sh`. It sends reels that were already made elsewhere to his queue bot for approval. Tell him what it printed.
 
 ## Old-format reels
-When he says "rebuild the old queue": `git -C ~/site pull -q --ff-only && bash ~/site/reelq/rebuild-queued.sh`. It takes every queued reel in the old 2:30 format out of the queue and puts the paper back on the build list, so it is remade in the current format. Only run it when he asks. Tell him what it printed.
+When he says "rebuild the old queue": `git -C ~/site pull -q --ff-only && bash ~/site/reelq/rebuild-queued.sh`. Add a number at the end to do only that many ("rebuild 1 old reel" is `rebuild-queued.sh 1`). It takes queued reels in the old 2:30 format out of the queue and puts the papers back on the build list, so they are remade in the current format. Only run it when he asks. Tell him what it printed.
 
 ## Redo
 A redo comes from the worker with his note in the prompt. Reuse the existing folder in ~/reels, change only what the note asks, run narrate, check and film again, and run `reelq draft` again for the same id.
